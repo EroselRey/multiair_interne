@@ -783,6 +783,26 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
   lui est envoyée, n° 8 refusée, actions refusées ; voir comme une boîte ; refus pour un admin ; retour ; compte SAV
   réel : ouvre et transfère la n° 12, qui disparaît de sa liste ; voir comme refusé à un non-admin ; affichage téléphone.
 
+## E-mail d'origine visible, e-mails transférés bien lus (correctif 71, 25/11)
+
+- constat (Cyril, demande n° 141 « Fwd: Demande offre ») : impossible de voir l'e-mail du client ; la demande ne
+  recevait qu'un extrait de 600 caractères, coupé au premier « > » ou « De : » : un e-mail transféré (tout cité)
+  donnait un extrait vide ; l'e-mail complet et la réponse de Claire étaient pourtant gardés (adv_demandes) ;
+- page d'une demande et lien d'équipe (demande.php) : section « E-mail d'origine » (ou « E-mails du client (n) »
+  pour une conversation) : expéditeur, date, objet, pièces jointes, texte complet (sans les « > » ni les liens de
+  signature), et « Réponse de Claire ADV » avec son état (envoyée le…, à valider, pas envoyée) ; vaut aussi pour les
+  demandes déjà reçues ;
+- lecture des e-mails transférés (« Fwd: », « TR: », « Début du message réexpédié », Outlook « ____ De : ») : le
+  message transféré devient le texte de la demande (besoin, problème, citation dans la réponse au client, filtre
+  démarchage) ; une note au-dessus du transfert est gardée ; une réponse vide (« RE: » + pièce jointe) ne reprend
+  pas notre propre message cité ;
+- « valve, vanne, électrovanne » reconnues comme pièces détachées (n° 141 serait allée à CTS devis) ;
+- objet d'une demande (titre, messages au client, WhatsApp de l'équipe, contexte de Claire) : une ligne de 120
+  caractères au plus ; pour un e-mail, son objet sans RE:/TR:/Fwd: plutôt que « Bonjour, … » ;
+- testé : extraction sur 6 formes d'e-mail (cas réel n° 141, Gmail, Outlook, transfert annoté, réponse, réponse
+  vide) ; copie locale : e-mail de la n° 141 rejoué → besoin rempli, pièces détachées → CTS devis, section e-mail
+  + réponse de Claire sur la page et sur le lien d'équipe, titre « Demande offre », téléphone sans débordement.
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).

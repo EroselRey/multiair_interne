@@ -770,6 +770,8 @@ try {
                         out(['ok' => true]);
                     }
                     $dem['liens'] = ma_rep_liens($db, $dem);
+                    // E-mail(s) d'origine du client et réponse de Claire ADV, en entier.
+                    $dem['emails'] = ma_demande_emails($db, $id);
                     if (!empty($dem['client_id']) && ($cl = getOne($db, 'rep_clients', (int) $dem['client_id']))) {
                         $dem['client'] = ['id' => (int) $cl['id'], 'nb_demandes' => (int) $cl['nb_demandes'], 'fidelite' => ma_client_fidelite($cl),
                             'premiere_demande' => $cl['premiere_demande'], 'notes' => $cl['notes']];
@@ -1454,7 +1456,7 @@ try {
                     // Avis de non-remise ou réponse automatique : on le garde pour trace, sans demande ni réponse.
                     $rebond = ma_email_rebond($d['from_email'], $d['sujet'], $d['from_nom']);
                     // Démarchage d'un fournisseur : demande pour Cyril seul, Claire ne répond pas.
-                    $demarchage = !$rebond && ma_demarchage((string) $d['sujet'], ma_email_corps($d['message']));
+                    $demarchage = !$rebond && ma_demarchage((string) $d['sujet'], ma_email_corps($d['message'], $d['sujet']));
                     if ($demarchage) {
                         $d['statut_suivi'] = 'traite';
                         $d['envoye_at'] = null;

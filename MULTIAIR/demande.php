@@ -155,6 +155,7 @@ $trouve = in_array($quiDefaut, $personnes, true);
 $pieces = $dem ? ma_pieces_liste($db, (int) $dem['id']) : [];
 $histo = $dem ? array_values(array_filter(ma_rep_historique($db, $dem), fn($x) => !in_array($x['type'], ['message_client', 'reponse_claire'], true))) : [];
 $cibles = $dem && $dem['statut'] !== 'traite' ? ma_rep_cibles_transfert($db, $dem) : [];
+$emails = $dem ? ma_demande_emails($db, (int) $dem['id']) : [];
 ?><!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -169,7 +170,7 @@ $cibles = $dem && $dem['statut'] !== 'traite' ? ma_rep_cibles_transfert($db, $de
   body { background: var(--bg); }
   .m-top { background: var(--primary); color: #fff; padding: 20px 20px 22px; }
   .m-top .marque { font-weight: 800; letter-spacing: .07em; font-size: 13px; color: #a9bbd0; }
-  .m-top h1 { margin: 6px 0 10px; font-size: 22px; font-weight: 800; line-height: 1.3; }
+  .m-top h1 { margin: 6px 0 10px; font-size: 22px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
   .m-top .tags { display: flex; gap: 6px; flex-wrap: wrap; }
   .m-top .tags .pill { background: var(--primary-2); color: #fff; }
   .m-wrap { max-width: 640px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
@@ -236,6 +237,18 @@ $cibles = $dem && $dem['statut'] !== 'traite' ? ma_rep_cibles_transfert($db, $de
         <?= $dem['pris_par'] ? ' · prise en charge par ' . $e($dem['pris_par']) : '' ?>
         <?= $dem['rappel_prevu'] ? ' · rappel prévu ' . $e(ma_date_fr($dem['rappel_prevu'])) : '' ?></span>
     </section>
+
+    <?php foreach ($emails as $i => $m): ?>
+    <section class="m-card">
+      <span class="lab"><?= count($emails) > 1 ? 'E-MAIL DU CLIENT ' . ($i + 1) . '/' . count($emails) : 'E-MAIL DU CLIENT' ?></span>
+      <span class="gris">De <?= $e($m['de']) ?> · <?= $e(ma_date_fr($m['date'])) ?></span>
+      <span class="gris">Objet : <?= $e($m['sujet'] ?: '(sans objet)') ?></span>
+      <details<?= $i === count($emails) - 1 ? ' open' : '' ?>><summary>Lire l'e-mail</summary>
+        <div style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.5"><?= $e($m['texte'] ?: '(e-mail vide)') ?></div></details>
+      <?php if ($m['reponse']): ?><details><summary>Réponse de Claire ADV — <?= $e($m['reponse_etat']) ?></summary>
+        <div style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.5"><?= $e($m['reponse']) ?></div></details><?php endif; ?>
+    </section>
+    <?php endforeach; ?>
 
     <section class="m-card">
       <span class="lab">PIÈCES JOINTES<?= $pieces ? ' (' . count($pieces) . ')' : '' ?></span>

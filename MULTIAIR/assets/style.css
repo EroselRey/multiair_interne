@@ -328,6 +328,12 @@ pre.raw { background: #f7f9fb; border: 1px solid var(--border); border-radius: 1
 
 /* ---------- bandeau des urgences */
 .col { min-width: 0; }
+.mail-orig { display: flex; flex-direction: column; gap: 6px; }
+.mail-orig + .mail-orig { border-top: 1px solid #eef1f4; padding-top: 12px; }
+.mo-tete { display: flex; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; align-items: baseline; }
+.mo-tete b { overflow-wrap: anywhere; }
+.mail-orig summary { cursor: pointer; font-weight: 700; color: var(--primary); padding: 4px 0; }
+.mo-txt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 460px; overflow: auto; margin: 6px 0 0; }
 .apercu-bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap;
   background: #fff4d6; color: #5c4400; border-bottom: 1px solid #f0d58a; padding: 10px 40px; font-size: 14px; }
 .apercu-bar > span { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

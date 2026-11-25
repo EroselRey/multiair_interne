@@ -893,6 +893,13 @@
             ${champ('Besoin', h(sansLiens(d.besoin_commercial)), true)}
             ${champ('Pourquoi urgent', h(d.priorite === 'URGENT' ? d.justification_urgence || '' : ''), true)}
           </div>${d.resume ? `<p class="texte">${h(d.resume)}</p>` : ''}</section>
+          ${(d.emails || []).length ? `<section class="box2"><h2>${d.emails.length > 1 ? 'E-mails du client (' + d.emails.length + ')' : 'E-mail d\'origine'}</h2>
+            ${d.emails.map((m, i) => `<div class="mail-orig">
+              <div class="mo-tete"><b>${h(m.de)}</b><span class="hint">${h(jourFr(m.date))}</span></div>
+              <span class="hint">Objet : ${h(m.sujet || '(sans objet)')}${m.pieces_jointes ? ' · Pièces jointes : ' + h(m.pieces_jointes) : ''}</span>
+              <details class="mo-corps"${i === d.emails.length - 1 ? ' open' : ''}><summary>Lire l'e-mail</summary><div class="texte mo-txt">${h(m.texte || '(e-mail vide)')}</div></details>
+              ${m.reponse ? `<details class="mo-rep"><summary>Réponse de Claire ADV — ${h(m.reponse_etat)}</summary><div class="texte mo-txt">${h(m.reponse)}</div></details>` : ''}
+            </div>`).join('')}</section>` : ''}
           <section class="box2"><h2>Pièces jointes${pieces.length ? ' (' + pieces.length + ')' : ''}</h2>
             <div class="pieces">${pieces.length ? pieces.map(pieceHtml(d.id)).join('') : '<p class="hint" style="margin:0">Aucune pièce jointe. Les photos, vidéos et documents envoyés par le client avec son e-mail arrivent ici automatiquement.</p>'}</div>
             <label class="btn" style="align-self:flex-start;cursor:pointer">${ic('plus', 's')}Ajouter une pièce jointe<input type="file" id="pieceFichier" multiple hidden></label>

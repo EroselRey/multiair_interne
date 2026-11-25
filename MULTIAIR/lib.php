@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-11-19b';
+const MA_VERSION = '2026-11-25a';
 
 function ma_config(): array
 {
@@ -2037,13 +2037,39 @@ function ma_canal(array $d): string
     return str_contains($src, 'chat') ? 'chat' : (in_array($src, ['email', 'adv', 'mail'], true) ? 'email' : ($src === 'whatsapp' ? 'whatsapp' : 'telephone'));
 }
 
-/** Objet de la demande tel que le client le reconnaît : matériel et problème, sans jargon interne. */
-function ma_rep_objet_client(array $dem): array
+/**
+ * Objet de la demande tel que le client le reconnaît : matériel et problème, sans jargon interne.
+ * Court (une ligne, 120 caractères au plus) ; pour un e-mail, son objet plutôt que le début du texte
+ * (« Bonjour, … »). $court = false : le texte entier (citation dans une réponse au client).
+ */
+function ma_rep_objet_client(array $dem, bool $court = true): array
 {
     $materiel = trim(($dem['marque'] ?? '') . ' ' . ($dem['modele'] ?? ''));
     $materiel = in_array(ma_plat($materiel), ['inconnue', 'autre'], true) ? '' : $materiel;
     $sujet = trim((string) ($dem['type_panne'] ?: $dem['besoin_commercial'] ?: ($dem['reference_facture'] ? 'Facture ' . $dem['reference_facture'] : '')));
-    return [$materiel, $sujet];
+    if (!$court) {
+        return [$materiel, $sujet];
+    }
+    if (preg_match('/E-mail « (.+?) »/u', (string) ($dem['resume'] ?? ''), $m)) {
+        $objet = trim(preg_replace('/^\s*((re|tr|fwd?|aw)\s*:\s*)+/iu', '', $m[1]));
+        if (mb_strlen($objet) >= 4 && ma_plat($objet) !== 'sans objet') {
+            $sujet = $objet;
+        }
+    }
+    return [$materiel, ma_texte_court($sujet)];
+}
+
+/** Une ligne courte : sans liens de signature ni retours à la ligne, coupée sur un mot vers $n caractères. */
+function ma_texte_court(string $t, int $n = 120): string
+{
+    $t = preg_replace('/<\s*(?:https?:\/\/|mailto:)[^>]*>|\[\s*(?:https?:\/\/|mailto:)[^\]]*\]/i', '', $t);
+    $t = trim(preg_replace('/\s+/u', ' ', $t));
+    if (mb_strlen($t) <= $n) {
+        return $t;
+    }
+    $c = mb_substr($t, 0, $n);
+    $i = mb_strrpos($c, ' ');
+    return rtrim($i !== false && $i > $n - 30 ? mb_substr($c, 0, $i) : $c, ' ,;:.—-') . '…';
 }
 
 /** Ce que le client lit à chaque étape : titre, phrase, étape atteinte (1 reçue, 2 prise en charge, 3 traitée). */
@@ -2250,8 +2276,8 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
     $sujet = trim(preg_replace('/^\s*((re|tr|fwd?|aw)\s*:\s*)+/iu', '', (string) ($orig['sujet'] ?? '')));
     $sujet = trim(preg_replace('/\s*[—-]\s*demande\s+n\W{0,2}\s*\d+\s*$/iu', '', $sujet));
     $objet = $sujet !== '' ? 'Re: ' . $sujet . ' — demande n° ' . $id : 'Votre demande n° ' . $id . ' — Multiair France';
-    [$materiel, $quoi] = ma_rep_objet_client($dem);
-    $citation = trim((string) ($orig ? ma_email_corps($orig['message'] ?? '') : $quoi));
+    [$materiel, $quoi] = ma_rep_objet_client($dem, false);
+    $citation = trim((string) ($orig ? ma_email_corps($orig['message'] ?? '', $orig['sujet'] ?? null) : $quoi));
     if (mb_strlen($citation) > 1500) {
         $citation = mb_substr($citation, 0, 1497) . '…';
     }
@@ -3516,13 +3542,88 @@ function ma_chat_reprise(PDO $db): int
 // reçu devient une demande numérotée, routée comme un appel ou un chat (SAV au SAV, compta à la compta…),
 // avec le suivi par lien pour le client.
 
-/** Le message du client, sans l'historique cité en dessous (« Le … a écrit », « De : », « From: »…). */
-function ma_email_corps(?string $txt): string
+/**
+ * Le message du client, sans l'historique cité en dessous (« Le … a écrit », « De : », « From: »…).
+ * E-mail transféré (« Fwd: », « TR: ») ou entièrement cité (« > ») : le message utile est le message transféré.
+ */
+function ma_email_corps(?string $txt, ?string $sujet = null): string
 {
     $t = str_replace("\r", '', (string) $txt);
-    $coupe = preg_split('/^\s*(?:>|Le .{4,120}a écrit\s*:|On .{4,120}wrote\s*:|De\s*:|From\s*:|Envoyé\s*:|-{3,}\s*(?:Original|Message d)|_{8,})/mu', $t, 2);
+    $corps = ma_email_coupe($t);
+    if (!preg_match('/\p{L}{3,}/u', $corps)) {
+        $corps = '';
+    }
+    $transfert = preg_match('/^\s*>?\s*(?:-{3,}\s*(?:Forwarded message|Message transf)|D[ée]but du message (?:r[ée]exp[ée]di[ée]|transf[ée]r[ée]))/miu', $t)
+        || preg_match('/^\s*((re|aw)\s*:\s*)*(fwd?|tr)\s*:/iu', (string) $sujet);
+    // Réponse vide à l'un de nos e-mails (« RE: », pièce jointe seule) : le texte cité est le nôtre, pas le sien.
+    $reponse = preg_match('/^\s*(re|aw|r[ée]p)\s*:/iu', (string) $sujet);
+    if (($corps === '' && !$reponse) || $transfert) {
+        $suite = ma_email_transfere($t);
+        if (preg_match('/\p{L}{3,}/u', $suite) && $suite !== $corps) {
+            return $corps === '' ? $suite : $corps . "\n\n— Message transféré —\n" . $suite;
+        }
+    }
+    return $corps;
+}
+
+/** Ce qui précède la première citation ou le premier en-tête de message (« > », « De : », « ---- Forwarded… »). */
+function ma_email_coupe(string $t): string
+{
+    $coupe = preg_split('/^\s*(?:>|Le .{4,120}a écrit\s*:|On .{4,120}wrote\s*:|De\s*:|From\s*:|Envoyé\s*:|-{3,}\s*(?:Original|Message d|Forwarded|Message transf)|_{8,}|D[ée]but du message)/miu', $t, 2);
     $t = trim($coupe[0] ?? $t);
     return trim(preg_replace("/\n{3,}/", "\n\n", $t));
+}
+
+/** Le message transféré ou cité : sans les « > », sans son en-tête (De, Date, Objet, À…), sans l'historique plus ancien. */
+function ma_email_transfere(string $t): string
+{
+    if (preg_match('/^\s*(?:>|-{3,}\s*(?:Forwarded|Message transf|Original|Message d)|_{8,}|D[ée]but du message|De\s*:|From\s*:)/miu', $t, $m, PREG_OFFSET_CAPTURE)) {
+        $t = substr($t, $m[0][1]);
+    }
+    // Un niveau de citation en moins.
+    $t = ltrim(implode("\n", array_map(fn($l) => preg_replace('/^\s*>\s?/', '', $l), explode("\n", $t))));
+    // Marqueur de transfert, puis en-tête du message transféré.
+    $t = preg_replace('/^(?:-{3,}[^\n]*|_{8,}\s*|D[ée]but du message[^\n]*)\n/iu', '', $t);
+    $t = preg_replace('/^(?:[ \t]*(?:De|From|Envoy[ée]|Sent|Date|[ÀA]|To|Cc|Objet|Subject)[ \t]*:[^\n]*\n)+/iu', '', ltrim($t));
+    return ma_email_coupe($t);
+}
+
+/** Un e-mail tel qu'on le lit : sans les « > » quand tout est cité, sans les liens de signature, lignes vides resserrées. */
+function ma_email_lisible(?string $txt): string
+{
+    $t = str_replace("\r", '', (string) $txt);
+    $lignes = explode("\n", $t);
+    $pleines = array_filter($lignes, fn($x) => trim($x) !== '');
+    $citees = array_filter($pleines, fn($x) => (bool) preg_match('/^\s*>/', $x));
+    if ($pleines && count($citees) >= 0.8 * count($pleines)) {
+        $t = implode("\n", array_map(fn($x) => preg_replace('/^\s*>\s?/', '', $x), $lignes));
+    }
+    $t = preg_replace('/<\s*(?:https?:\/\/|mailto:)[^>]*>/i', '', $t);
+    $t = preg_replace('/\[\s*(?:https?:\/\/|mailto:)[^\]]*\]/i', '', $t);
+    $t = preg_replace("/[ \t]+\n/", "\n", $t);
+    $t = trim(preg_replace("/\n{3,}/", "\n\n", $t));
+    return mb_strlen($t) > 20000 ? mb_substr($t, 0, 20000) . "\n…" : $t;
+}
+
+/** Les e-mails du client rattachés à une demande (journal de Claire ADV) : texte complet lisible et réponse de Claire. */
+function ma_demande_emails(PDO $db, int $demandeId): array
+{
+    $st = $db->prepare('SELECT * FROM adv_demandes WHERE demande_id = ? ORDER BY date, id');
+    $st->execute([$demandeId]);
+    $out = [];
+    foreach ($st->fetchAll() as $a) {
+        $nom = ma_email_nom($a['from_nom'] ?? null);
+        $rep = trim((string) ($a['mail_envoye'] ?? ''));
+        $ecarte = str_starts_with((string) ($a['commentaire'] ?? ''), 'Démarchage') || str_starts_with((string) ($a['commentaire'] ?? ''), 'Avis de non-remise')
+            || str_starts_with((string) ($a['commentaire'] ?? ''), 'Réponse du client à l');
+        $out[] = ['id' => (int) $a['id'], 'date' => $a['date'], 'sujet' => $a['sujet'],
+            'de' => $nom ? $nom . ' <' . $a['from_email'] . '>' : (string) $a['from_email'],
+            'texte' => ma_email_lisible($a['message'] ?? ''), 'pieces_jointes' => $a['pieces_jointes'] ?? null,
+            'reponse' => $rep !== '' && !$ecarte && ($a['tag'] ?? '') !== 'RECU' ? $rep : null,
+            'reponse_etat' => !empty($a['envoye_at']) ? 'envoyée au client ' . ma_date_fr($a['envoye_at'])
+                : (($a['statut_suivi'] ?? '') === 'a_valider' ? 'proposée, pas encore envoyée (à valider dans Claire ADV › E-mails)' : 'pas envoyée au client')];
+    }
+    return $out;
 }
 
 /**
@@ -3689,7 +3790,7 @@ function ma_email_vers_demande(PDO $db, array $a): array
 {
     $from = trim((string) $a['from_email']);
     $sujet = trim((string) $a['sujet']);
-    $corps = ma_email_corps($a['message']);
+    $corps = ma_email_corps($a['message'], $sujet);
     $svc = ma_email_service($sujet, $corps, $a['famille']);
     $info = ma_email_infos($db, $sujet, $corps, $from);
     $extrait = mb_strlen($corps) > 600 ? mb_substr($corps, 0, 597) . '…' : $corps;
@@ -3711,7 +3812,7 @@ function ma_email_vers_demande(PDO $db, array $a): array
         'marque' => $info['marque'], 'code_postal' => $info['code_postal'],
         'departement' => $info['code_postal'] ? ma_departement($info['code_postal']) : null,
         'nature' => $svc === 'COMMERCIAL' ? (ma_nature_documents($sujet . ' ' . $corps) ?? (ma_plat($a['famille']) === 'maintenance'
-            || preg_match('/\b(pieces?|filtres?|kits?|clapets?|soupapes?|cartouches?|courroies?|separateurs?|huile|entretien|revision|maintenance)\b/u', ma_plat($sujet . ' ' . $corps))
+            || preg_match('/\b(pieces?|filtres?|kits?|clapets?|soupapes?|cartouches?|courroies?|separateurs?|valves?|vannes?|electrovannes?|huile|entretien|revision|maintenance)\b/u', ma_plat($sujet . ' ' . $corps))
             ? 'devis_pieces' : 'devis_equipement')) : null,
         'besoin_commercial' => $svc === 'COMMERCIAL' || $demarchage ? $extrait : null,
         'type_panne' => $svc === 'SAV' ? $extrait : null,
