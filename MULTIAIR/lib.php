@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-12-01d';
+const MA_VERSION = '2026-12-01e';
 
 function ma_config(): array
 {
@@ -5189,21 +5189,14 @@ function ma_salutation(?string $contact, ?string $civilite): ?string
     return $civ . ' ' . $nom;
 }
 
-/** Un code à dire chiffre par chiffre : « API120812 » → « A P I 1 2 0 8 1 2 » (la voix ne lit plus « cent vingt mille… »). */
-function ma_dire_chiffres(?string $code): string
-{
-    $code = trim((string) $code);
-    return preg_match('/\d{3,}/', $code) ? trim(preg_replace('/\s+/', ' ', implode(' ', preg_split('//u', preg_replace('/[\s.\-\/]+/', '', $code), -1, PREG_SPLIT_NO_EMPTY)))) : $code;
-}
-
 /** Règles de diction et de politesse rappelées à Claire à chaque appel. $civilite : M, Mme ou null (inconnue). */
 function ma_claire_regles(?string $civilite): string
 {
     $civ = ['M' => 'Monsieur', 'MME' => 'Madame'][strtoupper(trim((string) $civilite))] ?? null;
     return ($civ ? 'Civilité de la fiche : ' . $civ . '.' : 'Civilité inconnue : ne dites ni Monsieur ni Madame tant que la personne ne l\'a pas dit elle-même ; ne la devinez jamais à la voix.')
-        . ' Numéros de série, références, numéros de pièce et numéros de demande : lisez-les et répétez-les toujours caractère par caractère'
-        . ' (API120812 se dit « A, P, I, un, deux, zéro, huit, un, deux »), jamais comme un grand nombre ; demandez au client de les dicter de la même façon'
-        . ' et relisez-les-lui ainsi pour confirmation.';
+        . ' Numéros de série, références et numéros de pièce : dites-les naturellement. Quand le client en donne un, relisez-le-lui toujours'
+        . ' pour confirmation avant de le noter ; s\'il corrige, ou au moindre doute sur ce que vous avez compris (lettres, zéros, nombre de'
+        . ' chiffres), demandez-lui gentiment de le redire lentement, par petits groupes, puis relisez-le à nouveau.';
 }
 
 /**
@@ -5409,7 +5402,7 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
         foreach ($q->fetchAll() as $x) {
             $m = trim(implode(' ', array_filter([$x['marque'], $x['modele']])));
             $site = $x['code_postal'] ?: ($x['departement'] ? 'dpt ' . $x['departement'] : '');
-            $materiels[] = ($m ?: 'machine') . ($x['numero_serie'] ? ' n° ' . ma_dire_chiffres($x['numero_serie']) : '') . ($site ? ' (site ' . $site . ')' : '');
+            $materiels[] = ($m ?: 'machine') . ($x['numero_serie'] ? ' n° ' . $x['numero_serie'] : '') . ($site ? ' (site ' . $site . ')' : '');
         }
     }
     $out['materiels'] = array_values($materiels);

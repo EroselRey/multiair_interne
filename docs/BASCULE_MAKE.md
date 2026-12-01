@@ -854,6 +854,15 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
 - testé (base locale neuve) : diction de 5 codes, salutation et consigne pour la fiche de Madame de Costert,
   appelant inconnu, réponse e-mail à « Demande n° 1 enregistrée », correction de fiche via l'API.
 
+## Numéros de série : diction naturelle, relecture pour confirmer (correctif 75, 01/12)
+
+- Cyril préfère que Claire dise les numéros naturellement (« cent vingt mille… ») ; le vrai problème est la
+  reconnaissance de ce que dit le client ; la consigne du correctif 74 (« caractère par caractère ») est remplacée :
+  dites-les naturellement, relisez toujours au client un numéro de série, une référence ou un n° de pièce avant de le
+  noter, et au moindre doute (lettres, zéros, nombre de chiffres) demandez-lui gentiment de le redire lentement, par
+  petits groupes ; les n° de série des machines connues ne sont plus espacés ;
+- le reste du correctif 74 est inchangé (civilité, complément par e-mail).
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).
