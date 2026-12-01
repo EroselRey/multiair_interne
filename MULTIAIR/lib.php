@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-11-25a';
+const MA_VERSION = '2026-12-01a';
 
 function ma_config(): array
 {
@@ -5311,7 +5311,7 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     };
     $out['derniere_demande'] = $resume($derniere);
     $out['demande_ouverte'] = $resume($ouverte);
-    // Phrase prête à l'emploi pour Claire. L'identité se confirme toujours ; le matériel et le site
+    // Phrase prête à l'emploi pour Claire. L'identité se confirme au premier contact ; le matériel et le site
     // dépendent du sujet de l'appel : un distributeur ou un client équipé a plusieurs machines.
     $jours = (int) (ma_param($db, 'rep_reco_jours', '30') ?: 30);
     $recente = $derniere && strtotime((string) $derniere['created_at']) >= time() - $jours * 86400;
@@ -5337,9 +5337,27 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
             . ' Sobre et professionnel : ni remerciement pour sa fidélité, ni nombre d\'appels, ni « je vous reconnais ».'
             . ' Si ce n\'est pas cette personne, excusez-vous brièvement et demandez son nom.';
     }
+    // Identité déjà validée une fois (récapitulatif WhatsApp validé, fiche saisie, corrigée ou importée par
+    // l'équipe), avec prénom + nom et e-mail : on ne la refait pas confirmer à chaque appel. Le client
+    // reçoit son récapitulatif sur WhatsApp et peut y corriger ce qui a changé.
+    $out['identite_validee'] = false;
+    if ($c && $out['email'] && count(preg_split('/\s+/u', trim((string) ma_civilite_de($c['contact'])[1]))) >= 2) {
+        $q = $db->prepare("SELECT 1 FROM rep_demandes WHERE client_id = ? AND source = 'whatsapp_qualifie' LIMIT 1");
+        $q->execute([$c['id']]);
+        $out['identite_validee'] = (bool) $q->fetchColumn() || trim((string) ($c['champs_corriges'] ?? '')) !== ''
+            || in_array($c['source'] ?? '', ['manuel', 'import'], true);
+    }
     $ident = array_filter(['nom et société' => (bool) ($out['contact'] || $out['societe']), 'e-mail ' . $out['email'] => (bool) $out['email'],
         'distributeur' => $distributeur]);
-    if ($ident) {
+    if ($out['identite_validee'] && $out['portable']) {
+        $p[] = 'Identité déjà validée (nom, société, e-mail ' . $out['email'] . ') : ne la redemandez pas et ne la faites pas confirmer.'
+            . ' Reprenez ces informations telles quelles dans la demande. S\'il signale de lui-même un changement, notez-le ;'
+            . ' sinon il pourra corriger sur le récapitulatif WhatsApp.';
+    } elseif ($out['identite_validee']) {
+        $p[] = 'Identité déjà validée pour ' . $out['contact'] . '. Ligne fixe, un collègue peut appeler du même numéro :'
+            . ' demandez seulement si vous parlez bien à ' . $out['contact'] . '. Si oui, ne redemandez et ne faites confirmer'
+            . ' ni la société ni l\'e-mail ; sinon, demandez le nom de la personne.';
+    } elseif ($ident) {
         $p[] = 'Identité à faire confirmer, sans la redemander : ' . implode(', ', array_keys($ident)) . '.';
     }
     // Parc machines (les plus récemment citées d'abord) : à proposer, jamais à supposer.

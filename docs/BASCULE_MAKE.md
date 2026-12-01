@@ -803,6 +803,21 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
   vide) ; copie locale : e-mail de la n° 141 rejoué → besoin rempli, pièces détachées → CTS devis, section e-mail
   + réponse de Claire sur la page et sur le lien d'équipe, titre « Demande offre », téléphone sans débordement.
 
+## Client connu : Claire ne fait plus reconfirmer son identité (correctif 72, 01/12)
+
+- demande de Cyril : un client déjà connu (téléphone, prénom + nom, e-mail) n'a pas à revalider son identité à
+  chaque appel ; on la valide au départ, et il corrige si besoin sur le récapitulatif WhatsApp (V3 met la fiche à jour) ;
+- identité « validée » : fiche client avec prénom + nom et e-mail, et au moins une demande validée sur WhatsApp
+  (source whatsapp_qualifie), ou une fiche saisie, corrigée ou importée par l'équipe ;
+- contexte donné à Claire : portable → « ne la redemandez pas et ne la faites pas confirmer, reprenez ces
+  informations telles quelles » ; ligne fixe → seulement « vous parlez bien à X ? » (un collègue peut appeler du
+  standard) ; identité jamais validée ou sans e-mail → confirmation comme avant ;
+- rappel (26/11) : panne WhatsApp due au moyen de paiement Meta (erreur 131042), réglée par Cyril ; V2 envoie bien
+  le WhatsApp sur les branches urgentes (modules 41, 51, 61) ; le suivi « Demande n° … enregistrée » en texte libre
+  reste refusé par Meta hors fenêtre de 24 h (erreur 131047), choix de Cyril de laisser ainsi ;
+- testé (base locale neuve) : validé WhatsApp sur portable, importé sur portable, importé appelant du standard,
+  jamais validé, validé sans e-mail, inconnu.
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).
