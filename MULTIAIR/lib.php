@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-12-01a';
+const MA_VERSION = '2026-12-01c';
 
 function ma_config(): array
 {
@@ -2098,6 +2098,8 @@ function ma_rep_message_client(PDO $db, array $dem, string $evenement): array
                     : 'Nous avons relancé l\'équipe pour qu\'elle vous recontacte au plus vite.'), 2];
         case 'rouverte':
             return ['Demande rouverte', 'Votre demande ' . $num . ' a été rouverte et transmise à nouveau à notre équipe. Nous vous recontactons au plus vite.', 1];
+        case 'annulee':
+            return ['Demande annulée', 'Votre demande ' . $num . ' est annulée, comme vous l\'avez demandé. Merci de nous avoir prévenus.', 3];
     }
     return ['', '', 1];
 }
@@ -3138,6 +3140,18 @@ function ma_inserer(PDO $db, string $table, array $data): int
 function ma_rep_creer_demande(PDO $db, array $d, array $opt = []): array
 {
     $now = ma_now();
+    // Le client rappelle pour annuler une demande (Claire écrit « Annulation de la demande n° 144 ») :
+    // elle est close, l'équipe et le client sont prévenus, aucune nouvelle demande n'est créée.
+    if (empty($opt['reprise'])) {
+        $annulId = (int) ($d['annulation_demande_id'] ?? 0);
+        $dit = implode(' ', array_filter([$d['resume'] ?? '', $d['type_panne'] ?? '', $d['besoin_commercial'] ?? '', $d['description'] ?? '']));
+        if (!$annulId && preg_match('/annul\w*\s+(?:de\s+|d\W\s*)?(?:la\s+|sa\s+|ma\s+|votre\s+)?demande\s+(?:n\W{0,2}\s*|num[ée]ro\s*)(\d+)/iu', $dit, $m)) {
+            $annulId = (int) $m[1];
+        }
+        if ($annulId && ($x = ma_rep_demande_du_client($db, $annulId, $d))) {
+            return ma_rep_relancer($db, $x, $d, 'annulation');
+        }
+    }
     // Le client rappelle au sujet d'une demande existante (Claire écrit « Relance de la demande n° 37 »).
     if (empty($opt['reprise'])) {
         $relanceId = (int) ($d['relance_demande_id'] ?? 0);
@@ -5159,8 +5173,11 @@ function ma_salutation(?string $contact, ?string $civilite): ?string
         return $contact;
     }
     $mots = explode(' ', $contact);
-    if (count($mots) === 1) {
-        return $civ . ' ' . $mots[0];
+    // Un seul mot, ou un nom à particule sans prénom (« De Costert », « d'Artois », « Van Damme ») : tout est le nom.
+    $particule = in_array(ma_plat($mots[0]), ['de', 'du', 'des', 'le', 'la', 'van', 'von', 'di', 'da', 'del', 'della', 'dos'], true)
+        || preg_match('/^d[\'’]\p{L}/iu', $mots[0]);
+    if (count($mots) === 1 || $particule) {
+        return $civ . ' ' . $contact;
     }
     // Nom écrit en capitales (« MORTIER Cyril ») : c'est lui. Sinon, tout ce qui suit le prénom.
     $caps = array_values(array_filter($mots, fn($m) => mb_strlen($m) > 1 && $m === mb_strtoupper($m) && preg_match('/\p{L}/u', $m)));
@@ -5279,9 +5296,12 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     // Portable : une seule personne, on la salue par son nom. Ligne fixe (standard d'une société) :
     // c'est peut-être un collègue, on vérifie d'abord à qui on parle.
     $out['portable'] = ma_tel_portable($tel);
+    $deSociete = $out['societe'] && ma_plat($out['societe']) !== ma_plat($out['contact']) ? ', de la société ' . $out['societe'] : '';
     $out['accueil'] = $out['salutation']
-        ? ($out['portable'] || !$tel ? 'Bonjour ' . $out['salutation'] . '.' : 'Bonjour, je suis bien avec ' . $out['salutation'] . ' ?')
+        ? ($out['portable'] || !$tel ? 'Bonjour ' . $out['salutation'] . $deSociete . '.' : 'Bonjour, je suis bien avec ' . $out['salutation'] . $deSociete . ' ?')
         : ($out['societe'] ? 'Bonjour, vous appelez bien de la part de ' . $out['societe'] . ' ?' : null);
+    // Accueil du tout premier message (VAPI « assistant-request ») : toujours prêt, quel que soit rep_accueil_nom.
+    $out['accueil_appel'] = $out['accueil'];
     // Dernière demande, et celle qui serait encore ouverte : Claire peut dire où elle en est.
     $ouverte = null;
     $derniere = null;
@@ -5335,6 +5355,7 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     if ($accueilNom && $out['accueil']) {
         $p[] = 'Salutation : « ' . $out['accueil'] . ' » (si le premier message l\'a déjà saluée par son nom, ne la resaluez pas).'
             . ' Sobre et professionnel : ni remerciement pour sa fidélité, ni nombre d\'appels, ni « je vous reconnais ».'
+            . ' Puis demandez simplement ce qui l\'amène.'
             . ' Si ce n\'est pas cette personne, excusez-vous brièvement et demandez son nom.';
     }
     // Identité déjà validée une fois (récapitulatif WhatsApp validé, fiche saisie, corrigée ou importée par
@@ -5383,6 +5404,8 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
             . ($o['nb_relances'] ? ' Le client a déjà relancé ' . $o['nb_relances'] . ' fois.' : '')
             . ' Demandez si l\'appel concerne cette demande. Si oui : confirmez-lui qu\'elle est toujours ouverte, dites où elle en est, dites que vous relancez l\'équipe,'
             . ' faites confirmer le matériel et le site déjà connus, et transmettez avec « Relance de la demande n° ' . $o['id'] . '. » au début de resume.'
+            . ' S\'il appelle pour l\'annuler (test, problème réglé, plus besoin) : confirmez-lui l\'annulation, ne posez pas d\'autre question,'
+            . ' et transmettez avec « Annulation de la demande n° ' . $o['id'] . '. » au début de resume : elle sera close et l\'équipe prévenue.'
             . ' Sinon, c\'est un nouveau sujet : demandez ce dont il a besoin.';
     } elseif ($derniere && $derniere['statut'] === 'traite' && strtotime((string) ($derniere['traite_at'] ?: $derniere['created_at'])) >= time() - (int) (ma_param($db, 'rep_reouverture_jours', '15') ?: 15) * 86400) {
         $o = $out['derniere_demande'];
@@ -5447,10 +5470,15 @@ function ma_rep_relancer(PDO $db, array $x, array $d, string $mode): array
     $now = ma_now();
     $id = (int) $x['id'];
     $canal = ma_canal($d);
-    $dit = trim(preg_replace('/relance\s+(?:de\s+)?(?:la\s+)?demande\s+n\W{0,2}\s*\d+\.?/iu', '', (string) ($d['resume'] ?? ($d['type_panne'] ?? ''))));
+    $dit = trim(preg_replace('/(?:relance|annulation)\s+(?:de\s+)?(?:la\s+)?demande\s+n\W{0,2}\s*\d+\.?/iu', '', (string) ($d['resume'] ?? ($d['type_panne'] ?? ''))));
     $conversation = $mode === 'reponse';
-    $maj = $conversation ? ['derniere_relance' => $now] : ['nb_relances' => (int) $x['nb_relances'] + 1, 'derniere_relance' => $now];
-    $urgentMaintenant = $x['service'] === 'SAV' && ma_rep_urgent($d);
+    $annulation = $mode === 'annulation';
+    $dejaClose = $x['statut'] === 'traite';
+    $maj = $conversation || $annulation ? ['derniere_relance' => $now] : ['nb_relances' => (int) $x['nb_relances'] + 1, 'derniere_relance' => $now];
+    if ($annulation && !$dejaClose) {
+        $maj += ['statut' => 'traite', 'traite_at' => $now, 'traite_par' => 'Annulée par le client'];
+    }
+    $urgentMaintenant = !$annulation && $x['service'] === 'SAV' && ma_rep_urgent($d);
     if ($urgentMaintenant && $x['priorite'] !== 'URGENT') {
         $maj['priorite'] = 'URGENT';
         $maj['justification_urgence'] = ma_str($d['justification_urgence'] ?? null) ?? $x['justification_urgence'];
@@ -5501,7 +5529,11 @@ function ma_rep_relancer(PDO $db, array $x, array $d, string $mode): array
     if ($conversation) {
         $dit = trim((string) ($d['message_client'] ?? '')) ?: $dit;
     }
-    $intro = $conversation
+    $intro = $annulation
+        ? 'Demande ANNULÉE par le client : il a rappelé ' . $quand . ' (' . (MA_CANAUX[$canal][1] ?? '') . ') pour l\'annuler.'
+            . ($dejaClose ? ' Elle était déjà marquée traitée.' : ' Elle est close : rien à faire de plus.')
+            . ($dit !== '' ? ' Ce qu\'il dit : « ' . $dit . ' »' : '')
+        : ($conversation
         ? 'Réponse du client par e-mail ' . $quand . ($apres['pris_par'] ? ' (demande suivie par ' . $apres['pris_par'] . ')' : '') . '.'
             . ($apres['statut'] === 'traite' ? ' La demande est marquée traitée : rouvrez-la si une suite est nécessaire.' : '')
             . ($dit !== '' ? ' Ce qu\'il écrit : « ' . $dit . ' »' : '')
@@ -5512,15 +5544,16 @@ function ma_rep_relancer(PDO $db, array $x, array $d, string $mode): array
         . ($apres['rappel_prevu'] && $mode !== 'reouverture' ? (strtotime((string) $apres['rappel_prevu']) < time()
             ? ' Le rappel prévu ' . ma_date_parlee($apres['rappel_prevu']) . ' n\'a pas eu lieu.' : ' Rappel prévu ' . ma_date_parlee($apres['rappel_prevu']) . '.') : '')
         . ((int) $apres['nb_relances'] > 1 ? ' ' . $apres['nb_relances'] . 'e relance.' : '')
-        . ($dit !== '' ? ' Ce qu\'il dit : « ' . $dit . ' »' : '');
+        . ($dit !== '' ? ' Ce qu\'il dit : « ' . $dit . ' »' : ''));
     $contenu = ma_rep_message($apres, [
         'marque_libelle' => $apres['marque'] ?? '', 'nature_libelle' => '', 'service' => ma_rep_service($apres['service']), 'marque' => $apres['marque_norm'] ?? '',
         'type_client' => $apres['type_client'] ?? 'direct', 'urgent' => $apres['priorite'] === 'URGENT' && $apres['service'] === 'SAV',
         'departement' => $apres['departement'], 'personnes' => array_values($personnes) ?: [['nom' => $apres['destinataires'] ?: '']],
         'url' => ma_url_base($db), 'lien_interne' => ma_rep_liens($db, $apres)['interne'], 'transfert' => $intro,
     ]);
-    $objet = ($conversation ? 'RÉPONSE DU CLIENT' : ($mode === 'reouverture' ? 'ROUVERTE' : 'RELANCE CLIENT')) . ' — demande n° ' . $id . ' — ' . $contenu['objet'];
-    $smsTexte = ($mode === 'reouverture' ? 'Demande ROUVERTE' : 'RELANCE client') . ' n° ' . $id . ' - ' . $contenu['sms_texte'];
+    $objet = ($annulation ? 'ANNULÉE PAR LE CLIENT' : ($conversation ? 'RÉPONSE DU CLIENT' : ($mode === 'reouverture' ? 'ROUVERTE' : 'RELANCE CLIENT')))
+        . ' — demande n° ' . $id . ' — ' . $contenu['objet'];
+    $smsTexte = ($annulation ? 'ANNULEE par le client, rien a faire :' : ($mode === 'reouverture' ? 'Demande ROUVERTE' : 'RELANCE client')) . ' n° ' . $id . ' - ' . $contenu['sms_texte'];
     if (mb_strlen($smsTexte) > 320) {
         $smsTexte = mb_substr($smsTexte, 0, 317) . '...';
     }
@@ -5528,18 +5561,20 @@ function ma_rep_relancer(PDO $db, array $x, array $d, string $mode): array
     foreach ($sms as $m) {
         $envois[] = ['canal' => 'SMS', 'a' => ma_tel_lisible($m)];
     }
-    ma_rep_evenement($db, $id, $conversation ? 'message_client' : ($mode === 'reouverture' ? 'rouverte' : 'relance'), $d['contact'] ?? 'Client', $canal,
-        ($conversation ? 'Réponse du client par e-mail' : ($mode === 'reouverture' ? 'Rouverte : le client a rappelé, le problème n\'est pas réglé' : 'Le client a rappelé : relance de l\'équipe'))
+    ma_rep_evenement($db, $id, $annulation ? 'annulee' : ($conversation ? 'message_client' : ($mode === 'reouverture' ? 'rouverte' : 'relance')), $d['contact'] ?? 'Client', $canal,
+        ($annulation ? 'Annulée par le client' . ($dejaClose ? ' (elle était déjà traitée)' : '') . ' — équipe prévenue'
+            : ($conversation ? 'Réponse du client par e-mail' : ($mode === 'reouverture' ? 'Rouverte : le client a rappelé, le problème n\'est pas réglé' : 'Le client a rappelé : relance de l\'équipe')))
         . ($urgentMaintenant && $x['priorite'] !== 'URGENT' ? ' — passée en URGENT' : ''),
         ['texte' => $dit, 'envois' => $envois]);
     $db->prepare('INSERT INTO executions_log(scenario, date, statut, type_evenement, resume) VALUES (?,?,?,?,?)')
-        ->execute([$canal === 'chat' ? 'chatbot' : 'repondeur', $now, 'ok', $mode === 'reouverture' ? 'demande_rouverte' : 'demande_relancee',
-            'Demande ' . $id . ' ' . ($conversation ? ': réponse du client transmise' : ($mode === 'reouverture' ? 'rouverte' : 'relancée') . ' par le client') . ' → ' . ($nomsListe ?: implode(', ', $to))]);
+        ->execute([$canal === 'chat' ? 'chatbot' : 'repondeur', $now, 'ok', $annulation ? 'demande_annulee' : ($mode === 'reouverture' ? 'demande_rouverte' : 'demande_relancee'),
+            'Demande ' . $id . ' ' . ($annulation ? 'annulée' : ($conversation ? ': réponse du client transmise' : ($mode === 'reouverture' ? 'rouverte' : 'relancée'))) . ($conversation ? '' : ' par le client')
+                . ' → ' . ($nomsListe ?: implode(', ', $to))]);
     if (!$conversation) {
-        ma_rep_notifier_client($db, $apres, $mode === 'reouverture' ? 'rouverte' : 'relance_client');
+        ma_rep_notifier_client($db, $apres, $annulation ? 'annulee' : ($mode === 'reouverture' ? 'rouverte' : 'relance_client'));
     }
     $rt = ['to' => implode(';', array_values($to)), 'cc' => '', 'sms' => implode(';', array_values($sms)), 'urgent' => $apres['priorite'] === 'URGENT',
-        'regle_libelle' => $conversation ? 'Réponse du client' : ($mode === 'reouverture' ? 'Demande rouverte' : 'Relance du client'), 'notes' => [], 'personnes' => array_values($personnes),
+        'regle_libelle' => $annulation ? 'Annulée par le client' : ($conversation ? 'Réponse du client' : ($mode === 'reouverture' ? 'Demande rouverte' : 'Relance du client')), 'notes' => [], 'personnes' => array_values($personnes),
         'objet' => $objet, 'mail_html' => $contenu['mail_html'], 'sms_texte' => $smsTexte, 'marque' => $apres['marque_norm'], 'nature' => $apres['nature'],
         'type_client' => $apres['type_client'], 'type_equipement' => $apres['type_equipement'], 'departement' => $apres['departement'], 'regle_id' => null];
     $st->execute([$id]);

@@ -1062,12 +1062,14 @@ try {
                 if (($msg['type'] ?? '') === 'assistant-request') {
                     $r = ma_client_reconnaitre($db, $numero);
                     $rep = ['assistantId' => ma_param($db, 'vapi_assistant_id', 'db2b8de8-8dfe-4356-ac23-4710f06b4093')];
-                    if ($r['connu'] && !empty($r['accueil'])) {
+                    $accueil = (string) ($r['accueil_appel'] ?? '');
+                    if ($r['connu'] && $accueil !== '') {
                         $ici = ma_param($db, 'vapi_presentation', 'ici Claire, de Multiair France');
-                        // « Bonjour Monsieur Mortier, ici Claire… » ; ligne fixe : « Bonjour, ici Claire… Je suis bien avec… ? »
-                        $rep['assistantOverrides'] = ['firstMessage' => str_ends_with($r['accueil'], '?')
-                            ? 'Bonjour, ' . $ici . '. ' . ucfirst(preg_replace('/^Bonjour,\s*/u', '', $r['accueil']))
-                            : 'Bonjour ' . $r['salutation'] . ', ' . $ici . '. Que puis-je faire pour vous ?'];
+                        // Portable : « Bonjour Madame De Costert, de la société Airpro ! Ici Claire… Que puis-je faire pour vous ? »
+                        // Ligne fixe : « Bonjour, ici Claire… Je suis bien avec Madame De Costert, de la société Airpro ? »
+                        $rep['assistantOverrides'] = ['firstMessage' => str_ends_with($accueil, '?')
+                            ? 'Bonjour, ' . $ici . '. ' . ucfirst(preg_replace('/^Bonjour,\s*/u', '', $accueil))
+                            : rtrim($accueil, '.') . ' ! ' . ucfirst($ici) . '. Que puis-je faire pour vous ?'];
                     }
                     logEvent($db, 'repondeur', 'info', 'accueil_' . (isset($rep['assistantOverrides']) ? 'personnalise' : 'standard'),
                         (isset($rep['assistantOverrides']) ? 'Accueil : « ' . $rep['assistantOverrides']['firstMessage'] . ' »' : 'Accueil standard') . ' — ' . ma_tel_lisible($numero));

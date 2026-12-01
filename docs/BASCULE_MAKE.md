@@ -818,6 +818,26 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
 - testé (base locale neuve) : validé WhatsApp sur portable, importé sur portable, importé appelant du standard,
   jamais validé, validé sans e-mail, inconnu.
 
+## Annulation par téléphone, accueil « Madame X, de la société Y » (correctif 73, 01/12)
+
+- constat (demande n° 144, Madame De Costert, Airpro) : elle a rappelé Claire deux fois (26/11 15:51 et 15:52) pour
+  annuler sa demande urgente ; rien n'a été enregistré : aucun moyen d'annuler par téléphone, l'appel ne laissait
+  aucune trace et l'équipe n'était pas prévenue ;
+- Claire, quand le client a une demande ouverte : « S'il appelle pour l'annuler : confirmez l'annulation, ne posez pas
+  d'autre question, transmettez avec « Annulation de la demande n° X. » au début de resume » ;
+- plateforme : une demande reçue avec « Annulation de la demande n° X » (même client : même numéro, e-mail ou fiche)
+  ne crée rien ; la demande X est close (« Annulée par le client »), ceux qui l'ont reçue sont prévenus (e-mail
+  « ANNULÉE PAR LE CLIENT », SMS pour le SAV), le client reçoit « Demande annulée » ; historique « Annulée par le
+  client » ; un autre numéro ne peut pas annuler la demande d'un autre client ;
+- accueil d'un client reconnu : « Bonjour Madame De Costert, de la société Airpro ! Ici Claire, de Multiair France.
+  Que puis-je faire pour vous ? » ; ligne fixe : « … Je suis bien avec Madame De Costert, de la société Airpro ? » ;
+  noms à particule gardés (« De Costert », « de La Fontaine ») ; ce premier message est rendu à VAPI
+  (« assistant-request ») sans dépendre de rep_accueil_nom ; il faut que le numéro VAPI interroge la plateforme
+  à chaque appel (aucune requête reçue depuis le 01/10) ;
+- testé (base locale neuve) : demande urgente puis annulation → même demande close, e-mail équipe, message client,
+  aucune nouvelle demande ; tentative sur la demande d'un autre client refusée ; premier message VAPI pour un
+  portable connu, une ligne fixe connue, un inconnu.
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).
