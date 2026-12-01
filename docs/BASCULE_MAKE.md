@@ -838,6 +838,22 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
   aucune nouvelle demande ; tentative sur la demande d'un autre client refusée ; premier message VAPI pour un
   portable connu, une ligne fixe connue, un inconnu.
 
+## Retour de Madame de Coster : chiffres, civilité, complément par e-mail (correctif 74, 01/12)
+
+- retour client (Airpro) : numéro de série lu « cent vingt mille huit cent douze » ; appelée « Monsieur » ; pas de
+  récapitulatif WhatsApp (panne de paiement Meta, erreur 131042, réglée le 01/12) ; impossible de compléter sa
+  demande en répondant à l'e-mail automatique ;
+- Claire reçoit à chaque appel (connu ou inconnu) : numéros de série, références, numéros de pièce et de demande
+  lus, répétés et relus caractère par caractère (« A, P, I, un, deux, zéro… ») ; les n° de série des machines connues
+  lui sont donnés déjà espacés (« A P I 1 2 0 8 1 2 ») ; civilité de la fiche, ou « ne la devinez jamais à la voix » ;
+- civilité : celle tapée devant le nom (« Madame de Costert ») l'emporte sur le champ Civilité ; à l'enregistrement
+  d'une fiche, elle passe dans le champ (cas de la fiche corrigée par Cyril : nom « Madame… », champ resté « M ») ;
+- e-mails automatiques au client : « Un complément, une photo ? Répondez simplement à cet e-mail » ; sa réponse sur
+  une demande ouverte va à la personne qui la suit (« RÉPONSE DU CLIENT »), avec son texte, sans réponse automatique
+  « toujours en cours » ;
+- testé (base locale neuve) : diction de 5 codes, salutation et consigne pour la fiche de Madame de Costert,
+  appelant inconnu, réponse e-mail à « Demande n° 1 enregistrée », correction de fiche via l'API.
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).

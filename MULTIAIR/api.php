@@ -1207,6 +1207,14 @@ try {
                 } elseif (($method === 'PATCH' || $method === 'POST') && $estAdmin) {
                     $identite = ['contact', 'civilite', 'societe', 'tel', 'email', 'type_client', 'type_interlocuteur', 'code_postal', 'departement', 'compte_distributeur'];
                     $d = array_intersect_key($body, array_flip([...$identite, 'statut_client', 'notes', 'autres_tels']));
+                    // « Madame de Costert » tapé dans le nom : la civilité va dans son champ (elle l'emporte sur la liste).
+                    if (isset($d['contact'])) {
+                        [$civTapee, $nomSeul] = ma_civilite_de((string) $d['contact']);
+                        if ($civTapee) {
+                            $d['contact'] = $nomSeul;
+                            $d['civilite'] = $civTapee;
+                        }
+                    }
                     $enPlus = [];
                     if (array_key_exists('tel', $d)) {
                         // « 01 23 45 67 89 / 06 12 34 56 78 » : le premier est le numéro principal, les autres s'ajoutent.

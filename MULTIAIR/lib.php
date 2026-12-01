@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-12-01c';
+const MA_VERSION = '2026-12-01d';
 
 function ma_config(): array
 {
@@ -2131,7 +2131,8 @@ function ma_rep_html_client(PDO $db, array $dem, string $evenement): string
         'avancement' => ma_mail_avancement($etape),
         'fiche' => ma_mail_fiche([['Demande', 'n° ' . $dem['id'], false], ['Matériel', $materiel, false], ['Objet', $sujet, false]]),
         'bouton' => ['Suivre ma demande', ma_rep_liens($db, $dem)['client']],
-        'apres' => 'Une question ? Appelez notre standard au <b>' . $e($standard) . '</b> en indiquant le n° ' . (int) $dem['id'] . '.',
+        'apres' => ($etape < 3 ? 'Un complément, une photo ? <b>Répondez simplement à cet e-mail</b> : il est ajouté à votre demande et transmis à la personne qui la suit.<br>' : '')
+            . 'Une question ? Appelez notre standard au <b>' . $e($standard) . '</b> en indiquant le n° ' . (int) $dem['id'] . '.',
         'pied' => 'Multiair France · Vous recevez ce message car vous avez contacté notre service.',
     ]);
 }
@@ -3160,9 +3161,10 @@ function ma_rep_creer_demande(PDO $db, array $d, array $opt = []): array
         }
         if ($relanceId && ($x = ma_rep_demande_du_client($db, $relanceId, $d))) {
             $jours = (int) (ma_param($db, 'rep_reouverture_jours', '15') ?: 15);
-            // Le client répond par e-mail à un message écrit par l'équipe : c'est la suite de la conversation.
-            // La personne est prévenue ; ni « toujours en cours » au client, ni réouverture automatique.
-            if (ma_canal($d) === 'email' && ma_rep_a_reponse($db, (int) $x['id'])) {
+            // Le client répond par e-mail (à l'équipe, ou à un de nos messages de suivi pour compléter sa
+            // demande) : c'est la suite de la conversation. Son texte va à la personne qui suit la demande ;
+            // ni « toujours en cours » au client, ni réouverture automatique.
+            if (ma_canal($d) === 'email' && ($x['statut'] !== 'traite' || ma_rep_a_reponse($db, (int) $x['id']))) {
                 return ma_rep_relancer($db, $x, $d, 'reponse');
             }
             if ($x['statut'] !== 'traite') {
@@ -5168,7 +5170,8 @@ function ma_salutation(?string $contact, ?string $civilite): ?string
     if ($contact === '' || !preg_match('/\p{L}/u', $contact)) {
         return null;
     }
-    $civ = ['M' => 'Monsieur', 'MME' => 'Madame'][strtoupper(trim((string) ($civilite ?: $civDite)))] ?? null;
+    // La civilité écrite devant le nom (« Madame de Costert ») l'emporte : c'est la correction la plus explicite.
+    $civ = ['M' => 'Monsieur', 'MME' => 'Madame'][strtoupper(trim((string) ($civDite ?: $civilite)))] ?? null;
     if (!$civ) {
         return $contact;
     }
@@ -5184,6 +5187,23 @@ function ma_salutation(?string $contact, ?string $civilite): ?string
     $nom = $caps && count($caps) < count($mots) ? implode(' ', $caps) : implode(' ', array_slice($mots, 1));
     $nom = $nom === mb_strtoupper($nom) ? mb_convert_case(mb_strtolower($nom), MB_CASE_TITLE) : $nom;
     return $civ . ' ' . $nom;
+}
+
+/** Un code à dire chiffre par chiffre : « API120812 » → « A P I 1 2 0 8 1 2 » (la voix ne lit plus « cent vingt mille… »). */
+function ma_dire_chiffres(?string $code): string
+{
+    $code = trim((string) $code);
+    return preg_match('/\d{3,}/', $code) ? trim(preg_replace('/\s+/', ' ', implode(' ', preg_split('//u', preg_replace('/[\s.\-\/]+/', '', $code), -1, PREG_SPLIT_NO_EMPTY)))) : $code;
+}
+
+/** Règles de diction et de politesse rappelées à Claire à chaque appel. $civilite : M, Mme ou null (inconnue). */
+function ma_claire_regles(?string $civilite): string
+{
+    $civ = ['M' => 'Monsieur', 'MME' => 'Madame'][strtoupper(trim((string) $civilite))] ?? null;
+    return ($civ ? 'Civilité de la fiche : ' . $civ . '.' : 'Civilité inconnue : ne dites ni Monsieur ni Madame tant que la personne ne l\'a pas dit elle-même ; ne la devinez jamais à la voix.')
+        . ' Numéros de série, références, numéros de pièce et numéros de demande : lisez-les et répétez-les toujours caractère par caractère'
+        . ' (API120812 se dit « A, P, I, un, deux, zéro, huit, un, deux »), jamais comme un grand nombre ; demandez au client de les dicter de la même façon'
+        . ' et relisez-les-lui ainsi pour confirmation.';
 }
 
 /**
@@ -5273,7 +5293,7 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
         $fiche = $q->fetch() ?: null;
     }
     if (!$c && !$distri && !$fiche) {
-        $out['contexte'] = 'Appelant inconnu : première prise de contact. Recueillez toutes les informations.';
+        $out['contexte'] = 'Appelant inconnu : première prise de contact. Recueillez toutes les informations. ' . ma_claire_regles(null);
         return $out;
     }
     $out['connu'] = true;
@@ -5389,7 +5409,7 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
         foreach ($q->fetchAll() as $x) {
             $m = trim(implode(' ', array_filter([$x['marque'], $x['modele']])));
             $site = $x['code_postal'] ?: ($x['departement'] ? 'dpt ' . $x['departement'] : '');
-            $materiels[] = ($m ?: 'machine') . ($x['numero_serie'] ? ' n° ' . $x['numero_serie'] : '') . ($site ? ' (site ' . $site . ')' : '');
+            $materiels[] = ($m ?: 'machine') . ($x['numero_serie'] ? ' n° ' . ma_dire_chiffres($x['numero_serie']) : '') . ($site ? ' (site ' . $site . ')' : '');
         }
     }
     $out['materiels'] = array_values($materiels);
@@ -5429,6 +5449,7 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     if (trim((string) $out['notes']) !== '') {
         $p[] = 'Note de l\'équipe (ne pas lire au client) : ' . trim((string) $out['notes']);
     }
+    $p[] = ma_claire_regles(ma_civilite_de($out['contact'])[0] ?: ($out['civilite'] ?? null));
     $out['contexte'] = implode(' ', $p);
     return $out;
 }
