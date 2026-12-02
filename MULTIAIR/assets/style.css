@@ -436,6 +436,16 @@ pre.raw { background: #f7f9fb; border: 1px solid var(--border); border-radius: 1
 /* Images d'une réponse au client */
 .rep-imgs{display:flex;flex-wrap:wrap;gap:12px}
 .rep-imgs:empty{display:none}
+.rep-docs{display:flex;flex-direction:column;gap:6px}
+.rep-docs:empty{display:none}
+.rep-doc{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:14px;min-width:0}
+.rep-doc span{flex:1;min-width:0;overflow-wrap:anywhere}
+.rep-doc button{flex:none;width:26px;height:26px;border-radius:50%;border:1px solid var(--border-2);background:#fff;color:var(--text);font-size:17px;line-height:22px;cursor:pointer}
+.rep-pj{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px dashed var(--border-2);border-radius:8px}
+.rep-pj-l{display:flex;align-items:flex-start;gap:8px;font-size:14px;cursor:pointer}
+.rep-pj-l input{margin-top:3px;flex:none}
+.rep-pj-l span{min-width:0;overflow-wrap:anywhere}
+.pj-envoyee{display:inline-flex;align-items:center;gap:4px;color:var(--ok,#1f6b47);font-weight:600}
 .rep-img{position:relative;margin:0;width:124px}
 .rep-img img{display:block;width:124px;height:92px;object-fit:cover;border:1px solid var(--border);border-radius:8px;background:var(--bg)}
 .rep-img figcaption{font-size:12px;color:var(--muted);margin-top:4px}

@@ -863,6 +863,42 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
   petits groupes ; les n° de série des machines connues ne sont plus espacés ;
 - le reste du correctif 74 est inchangé (civilité, complément par e-mail).
 
+## Fichiers de tout type envoyés au client avec une réponse (correctif 76, 02/12)
+
+- constat (demande 146, Airpro, 01/12 21:03) : Stéphanie répond « Veuillez trouver ci-joint la documentation
+  demandée » par « Répondre au client », puis ajoute la notice (ZIP, 2 Mo) dans « Pièces jointes » de la demande ;
+  le client écrit le lendemain « Je n'ai pas la pièce jointe » ; cause : « Répondre au client » (correctif du 12/11)
+  n'acceptait que des images collées, et « Ajouter une pièce jointe » garde un fichier pour l'équipe sans l'envoyer ;
+- demande de Cyril : « on doit pouvoir joindre tout type de fichier » ;
+- « Répondre au client » : bouton « Joindre des fichiers » (tout type : PDF, ZIP, Word, Excel, plans DWG…), glisser-
+  déposer sur le tiroir ; les images courantes collées ou choisies restent placées dans le texte ; les fichiers déjà
+  sur la demande se cochent (« Fichiers déjà sur la demande — cochez ceux à envoyer ») ;
+- sous chaque pièce jointe : bouton « Envoyer au client » (ou « Renvoyer au client ») qui ouvre la réponse avec ce
+  fichier coché, et mention « Envoyée au client le … » ; aide sous « Ajouter une pièce jointe » (et sur la page reçue
+  par lien) : une pièce ajoutée là reste interne à l'équipe ;
+- garde-fou : un message qui parle de pièce jointe (« ci-joint », « PJ », « documents joints »…) sans aucun fichier
+  demande confirmation avant l'envoi ;
+- envoi : les nouveaux fichiers sont d'abord enregistrés sur la demande (même envoi que « Ajouter une pièce jointe »,
+  donc gros fichiers acceptés, jusqu'à la limite du serveur), puis la réponse part avec leurs n° (`pieces` dans
+  `POST rep/demandes/{id}/repondre`) ; un fichier enregistré n'est pas renvoyé si l'on réessaie ;
+- e-mail au client : bloc « Fichiers joints » avec, pour chaque fichier, un lien de téléchargement par le lien de
+  suivi du client (`suivi.php?c=…&piece=…`) ; ce lien ne donne que les fichiers envoyés à ce client (colonne
+  `rep_pieces.envoye_client_at`, ajoutée automatiquement) ; jusqu'à 15 Mo en tout (paramètre `rep_reponse_pj_max_mo`)
+  les fichiers sont aussi joints à l'e-mail par Make (`pieces[]` : nom et URL, route « E-mail du client avec images »,
+  inchangée) ; au-delà, rien n'est joint (« Trop volumineux pour être joints : cliquez sur chaque nom ») ;
+- historique : « Réponse envoyée au client — … — 2 fichiers : notice.zip, plan.dwg » ;
+- Make : aucun changement (la route qui télécharge et joint `pieces[].url` sert aussi aux fichiers) ; à vérifier
+  après mise en place par une réponse test avec un PDF vers une adresse interne ;
+- les fichiers sont marqués envoyés AVANT l'appel à Make (Make les télécharge aussitôt) et démarqués si l'appel
+  échoue ; les lectures de la fonction sont fermées tout de suite (sinon SQLite garde l'écriture ouverte pendant
+  l'appel et le téléchargement attend : constaté en test, 6 s au lieu de 45 ms) ;
+- testé (base locale neuve, faux webhook qui télécharge les fichiers dès l'appel, comme Make) : ZIP + DWG joints,
+  téléchargés (200) et marqués envoyés, 18 Mo en liens seulement, fichier d'une autre demande refusé, fichier seul
+  sans texte, image collée + fichier, Make injoignable (erreur, fichier non marqué), réponse vide refusée ; lien client :
+  ZIP identique à l'octet, fichier d'une autre demande ou mauvais lien → 404 ; navigateur : avertissement
+  « ci-joint », envoi d'un fichier Excel + ZIP coché, « Envoyer au client » coche le bon fichier, alerte au-delà de
+  15 Mo, pas de débordement sur téléphone, aucune erreur JavaScript ; colonne ajoutée sur une base existante.
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).

@@ -96,9 +96,10 @@ CREATE TABLE IF NOT EXISTS rep_pieces (
   adv_id INTEGER,                 -- e-mail d'origine (adv_demandes)
   nom TEXT NOT NULL, type TEXT, taille INTEGER,
   fichier TEXT,                   -- nom du fichier stocké (aléatoire)
-  source TEXT,                    -- email | equipe
+  source TEXT,                    -- email | equipe | reponse (image collée dans une réponse au client)
   ajoute_par TEXT, erreur TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  envoye_client_at TEXT           -- envoyée au client avec une réponse : son lien de suivi la lui donne
 );
 CREATE INDEX IF NOT EXISTS idx_rep_pieces_demande ON rep_pieces(demande_id);
 

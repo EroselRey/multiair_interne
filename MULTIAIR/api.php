@@ -633,13 +633,15 @@ try {
                             fail('Images trop lourdes pour le serveur (limite ' . $limite . ') : envoyez-en moins à la fois', 413);
                         }
                         try {
-                            $r = ma_rep_repondre_client($db, $dem, $user, (string) ($body['message'] ?? ''), (array) ($body['images'] ?? []));
+                            // Fichiers de tout type : déjà enregistrés sur la demande (pièces), envoyés par leur n°.
+                            $r = ma_rep_repondre_client($db, $dem, $user, (string) ($body['message'] ?? ''), (array) ($body['images'] ?? []),
+                                (array) ($body['pieces'] ?? []));
                         } catch (InvalidArgumentException $e) {
                             fail($e->getMessage());
                         } catch (RuntimeException $e) {
                             fail($e->getMessage(), 502);
                         }
-                        out(['ok' => true, 'demande' => $r['demande'], 'objet' => $r['objet'], 'copie' => $r['copie']]);
+                        out(['ok' => true, 'demande' => $r['demande'], 'objet' => $r['objet'], 'copie' => $r['copie'], 'fichiers' => $r['fichiers'], 'joints' => $r['joints']]);
                     }
                     if ($method === 'POST' && ($parts[3] ?? null) === 'transferer') {
                         $libre = trim((string) ($body['email'] ?? ''));
@@ -707,6 +709,7 @@ try {
                             logEvent($db, 'repondeur', 'ok', 'piece_jointe', 'Demande ' . $id . ' : ' . count($faites) . ' pièce(s) jointe(s) — '
                                 . implode(', ', array_map(fn($x) => $x['nom'] . ($x['erreur'] ? ' (' . $x['erreur'] . ')' : ''), $faites)));
                             out(['ok' => true, 'pieces' => ma_pieces_liste($db, $id),
+                                'ajoutees' => array_values(array_map(fn($x) => ['id' => (int) $x['id'], 'nom' => $x['nom'], 'erreur' => $x['erreur']], $faites)),
                                 'erreurs' => array_values(array_filter(array_map(fn($x) => $x['erreur'] ? $x['nom'] . ' : ' . $x['erreur'] : null, $faites)))]);
                         }
                         if ($pid) {

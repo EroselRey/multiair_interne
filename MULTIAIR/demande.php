@@ -259,7 +259,8 @@ $emails = $dem ? ma_demande_emails($db, (int) $dem['id']) : [];
           <?php elseif (!$p['erreur'] && str_starts_with((string) $p['type'], 'video/')): ?><video src="<?= $e($url) ?>" controls preload="metadata" playsinline></video><?php endif; ?>
           <?php if ($p['erreur']): ?><b><?= $e($p['nom']) ?></b><small style="color:var(--danger)">Non enregistrée : <?= $e($p['erreur']) ?> — voir l'e-mail d'origine</small>
           <?php else: ?><a href="<?= $e($url) ?>" target="_blank" rel="noopener"><b><?= $e($p['nom']) ?></b></a>
-            <small><?= $e(($p['taille'] >= 1048576 ? round($p['taille'] / 1048576, 1) . ' Mo' : max(1, (int) round($p['taille'] / 1024)) . ' Ko') . ' · ' . ($p['source'] === 'email' ? 'reçue avec l\'e-mail' : 'ajoutée' . ($p['ajoute_par'] ? ' par ' . $p['ajoute_par'] : ''))) ?> · <a href="<?= $e($url) ?>&telecharger=1">Télécharger</a></small><?php endif; ?>
+            <small><?= $e(($p['taille'] >= 1048576 ? round($p['taille'] / 1048576, 1) . ' Mo' : max(1, (int) round($p['taille'] / 1024)) . ' Ko') . ' · ' . ($p['source'] === 'email' ? 'reçue avec l\'e-mail' : ($p['source'] === 'reponse' ? 'envoyée au client' : 'ajoutée') . ($p['ajoute_par'] ? ' par ' . $p['ajoute_par'] : ''))
+                . (!empty($p['envoye_client_at']) && $p['source'] !== 'reponse' ? ' · envoyée au client ' . ma_date_fr($p['envoye_client_at']) : '')) ?> · <a href="<?= $e($url) ?>&telecharger=1">Télécharger</a></small><?php endif; ?>
         </div>
       <?php endforeach; ?>
       <details><summary>Ajouter une photo, une vidéo ou un document</summary>
@@ -268,6 +269,7 @@ $emails = $dem ? ma_demande_emails($db, (int) $dem['id']) : [];
           <input type="hidden" name="qui" value="<?= $e($quiDefaut) ?>">
           <input type="file" name="fichier[]" multiple required aria-label="Fichiers à ajouter">
           <button class="btn" name="action" value="piece">Ajouter à la demande</button>
+          <small class="gris">Ajoutée ici, la pièce reste interne à l'équipe : elle n'est pas envoyée au client.</small>
         </form></details>
     </section>
 

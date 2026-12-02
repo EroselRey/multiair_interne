@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-12-01e';
+const MA_VERSION = '2026-12-02a';
 
 function ma_config(): array
 {
@@ -419,6 +419,8 @@ function ma_migrate(PDO $pdo, bool $fresh): void
             'mdp_hash' => 'TEXT', 'mdp_jeton' => 'TEXT', 'mdp_jeton_exp' => 'TEXT', 'derniere_connexion' => 'TEXT',
             'lien_jeton' => 'TEXT', 'lien_jeton_exp' => 'TEXT', 'lien_envoye_at' => 'TEXT'],
         'rep_regles' => ['natures' => 'TEXT'],
+        // Pièce envoyée au client avec une réponse : son lien de suivi la lui donne (et elle seule).
+        'rep_pieces' => ['envoye_client_at' => 'TEXT'],
     ];
 
     $present = $pdo->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(PDO::FETCH_COLUMN);
@@ -2206,11 +2208,6 @@ function ma_rep_a_reponse(PDO $db, int $id): bool
 }
 
 /**
- * Réponse écrite au client depuis la plateforme. Elle part de l'adresse générique (compte d'envoi du
- * scénario Make de suivi), avec la personne qui répond en copie, dans le fil de l'e-mail d'origine.
- * L'objet garde « demande n° X » : la réponse du client revient sur la même demande.
- */
-/**
  * Images collées dans une réponse au client (captures d'écran…) : vraie image PNG, JPEG, GIF ou WebP,
  * 8 Mo au plus chacune, 20 Mo et 10 images au plus en tout. Rend [n, nom, contenu, largeur].
  */
@@ -2247,11 +2244,43 @@ function ma_rep_images_reponse(array $images): array
     return $out;
 }
 
-function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $message, array $images = []): array
+/**
+ * Fichiers à envoyer au client avec une réponse : pièces de la demande (ajoutées par l'équipe, reçues du
+ * client…), de tout type (PDF, ZIP, Word, Excel, plans…). Chacune doit être enregistrée sur cette demande.
+ */
+function ma_rep_pieces_pour_client(PDO $db, int $demandeId, array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    if (count($ids) > 20) {
+        throw new InvalidArgumentException('20 fichiers au plus par réponse');
+    }
+    $st = $db->prepare('SELECT * FROM rep_pieces WHERE id = ? AND demande_id = ?');
+    $out = [];
+    foreach ($ids as $pid) {
+        $st->execute([$pid, $demandeId]);
+        $p = $st->fetch();
+        $st->closeCursor();
+        $chemin = $p && !empty($p['fichier']) ? ma_pieces_dossier() . '/' . basename((string) $p['fichier']) : '';
+        if (!$p || !empty($p['erreur']) || $chemin === '' || !is_file($chemin)) {
+            throw new InvalidArgumentException('Fichier introuvable sur la demande' . ($p ? ' : ' . $p['nom'] : '') . ' — ajoutez-le à nouveau');
+        }
+        $out[] = ['id' => (int) $p['id'], 'nom' => (string) $p['nom'], 'taille' => (int) filesize($chemin), 'envoye_client_at' => $p['envoye_client_at'] ?? null];
+    }
+    return $out;
+}
+
+/**
+ * Réponse écrite au client depuis la plateforme. Elle part de l'adresse générique (compte d'envoi du
+ * scénario Make de suivi), avec la personne qui répond en copie, dans le fil de l'e-mail d'origine.
+ * L'objet garde « demande n° X » : la réponse du client revient sur la même demande.
+ * Fichiers : images (dans le texte) et pièces de la demande de tout type, joints et téléchargeables par lien.
+ */
+function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $message, array $images = [], array $pieceIds = []): array
 {
     $message = trim(str_replace("\r", '', $message));
     $imgs = ma_rep_images_reponse($images);
-    if ($message === '' && !$imgs) {
+    $docs = ma_rep_pieces_pour_client($db, (int) $dem['id'], $pieceIds);
+    if ($message === '' && !$imgs && !$docs) {
         throw new InvalidArgumentException('Écrivez votre réponse');
     }
     if (mb_strlen($message) > 10000) {
@@ -2270,12 +2299,16 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
     $q = $db->prepare('SELECT nom, email, fonction FROM rep_contacts WHERE id = ?');
     $q->execute([(int) ($user['id'] ?? 0)]);
     $c = $q->fetch() ?: [];
+    // Lectures fermées tout de suite : sinon SQLite garde ouvertes les écritures qui suivent pendant l'appel à Make
+    // (et Make, qui télécharge aussitôt les fichiers par le lien du client, ne les trouverait pas encore marqués).
+    $q->closeCursor();
     $nom = trim((string) ($c['nom'] ?? $user['nom'] ?? '')) ?: 'L\'équipe Multiair';
     $copie = array_values(ma_liste_emails((string) ($c['email'] ?? $user['email'] ?? '')))[0] ?? '';
     // Fil de l'e-mail d'origine, s'il y en a un.
     $a = $db->prepare('SELECT sujet, message_id, date, message FROM adv_demandes WHERE demande_id = ? ORDER BY id LIMIT 1');
     $a->execute([$id]);
     $orig = $a->fetch() ?: [];
+    $a->closeCursor();
     $sujet = trim(preg_replace('/^\s*((re|tr|fwd?|aw)\s*:\s*)+/iu', '', (string) ($orig['sujet'] ?? '')));
     $sujet = trim(preg_replace('/\s*[—-]\s*demande\s+n\W{0,2}\s*\d+\s*$/iu', '', $sujet));
     $objet = $sujet !== '' ? 'Re: ' . $sujet . ' — demande n° ' . $id : 'Votre demande n° ' . $id . ' — Multiair France';
@@ -2290,12 +2323,12 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
     // Images : enregistrées sur la demande, montrées dans l'e-mail par le lien de suivi du client
     // (il ne donne que les images qu'on lui a envoyées), et jointes à l'e-mail par Make.
     $parN = [];
+    if (($imgs || $docs) && empty($dem['jeton_client'])) {
+        $dem['jeton_client'] = ma_jeton();
+        $db->prepare('UPDATE rep_demandes SET jeton_client = ? WHERE id = ?')->execute([$dem['jeton_client'], $id]);
+    }
+    $lienClient = ($imgs || $docs) ? ma_rep_liens($db, $dem)['client'] : '';
     if ($imgs) {
-        if (empty($dem['jeton_client'])) {
-            $dem['jeton_client'] = ma_jeton();
-            $db->prepare('UPDATE rep_demandes SET jeton_client = ? WHERE id = ?')->execute([$dem['jeton_client'], $id]);
-        }
-        $lienClient = ma_rep_liens($db, $dem)['client'];
         foreach ($imgs as $im) {
             $p = ma_piece_ajouter($db, $id, $im['nom'], null, $im['contenu'], 'reponse', $nom, null, null, false);
             if (!empty($p['erreur'])) {
@@ -2325,6 +2358,21 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
             $corps .= $bloc($p);
         }
     }
+    // Fichiers (tout type) : joints à l'e-mail par Make tant que l'ensemble reste raisonnable, et toujours
+    // téléchargeables par un lien (le lien de suivi du client ne donne que les fichiers qu'on lui a envoyés).
+    $poidsTxt = fn(int $o) => $o >= 1048576 ? str_replace('.', ',', (string) round($o / 1048576, 1)) . ' Mo' : max(1, (int) round($o / 1024)) . ' Ko';
+    $docsN = array_map(fn($d) => $d + ['url' => $lienClient . '&piece=' . $d['id']], $docs);
+    $poidsTotal = array_sum(array_map(fn($im) => strlen($im['contenu']), $imgs)) + array_sum(array_column($docs, 'taille'));
+    $joindre = $poidsTotal <= (float) (ma_param($db, 'rep_reponse_pj_max_mo', '15') ?: 15) * 1048576;
+    if ($docsN) {
+        $corps .= '<div style="margin:18px 0 0;padding:12px 14px;background:#f5f7f9;border-radius:8px">'
+            . '<div style="font-weight:600;margin-bottom:6px">' . (count($docsN) > 1 ? 'Fichiers joints' : 'Fichier joint') . '</div>'
+            . implode('', array_map(fn($d) => '<div style="margin:2px 0">&#128206; <a href="' . $e($d['url']) . '" style="color:#0f2f52">' . $e($d['nom'])
+                . '</a> <span style="' . $gris . ';font-size:13px">(' . $poidsTxt($d['taille']) . ')</span></div>', $docsN))
+            . '<div style="margin-top:6px;font-size:13px;' . $gris . '">' . ($joindre
+                ? (count($docsN) > 1 ? 'Joints à cet e-mail, et aussi téléchargeables avec ces liens.' : 'Joint à cet e-mail, et aussi téléchargeable avec ce lien.')
+                : 'Trop volumineux pour être joints à l\'e-mail : cliquez sur ' . (count($docsN) > 1 ? 'chaque nom' : 'le nom') . ' pour télécharger.') . '</div></div>';
+    }
     $html = '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"></head><body style="margin:0;padding:16px;background:#ffffff">'
         . '<div style="max-width:640px;font-family:\'Segoe UI\',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#1c2431">'
         . '<div>' . $corps . '</div>'
@@ -2342,13 +2390,26 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
         'email' => $client, 'cc' => $copie, 'objet' => $objet, 'html' => $html,
         'in_reply_to' => trim((string) ($orig['message_id'] ?? '')), 'lien' => ma_rep_liens($db, $dem)['client'],
     ];
-    if ($parN) {
-        // Pour Make : chaque image est téléchargée et jointe à l'e-mail.
-        $payload['pieces'] = array_values(array_map(fn($p) => ['nom' => $p['nom'], 'url' => $p['url']], $parN));
+    if (($parN || $docsN) && $joindre) {
+        // Pour Make : chaque image et chaque fichier est téléchargé depuis la plateforme et joint à l'e-mail.
+        $payload['pieces'] = array_values(array_merge(array_map(fn($p) => ['nom' => $p['nom'], 'url' => $p['url']], array_values($parN)),
+            array_map(fn($d) => ['nom' => $d['nom'], 'url' => $d['url']], $docsN)));
+    }
+    // Fichiers marqués « envoyés au client » AVANT l'appel : Make les télécharge aussitôt par le lien du client.
+    $nouveaux = array_column(array_filter($docsN, fn($d) => empty($d['envoye_client_at'])), 'id');
+    if ($docsN) {
+        $marque = $db->prepare('UPDATE rep_pieces SET envoye_client_at = COALESCE(envoye_client_at, ?) WHERE id = ?');
+        foreach ($docsN as $d) {
+            $marque->execute([$now, $d['id']]);
+        }
     }
     $statut = ma_webhook_suivi($db, $payload);
     if ($statut !== 'envoyé') {
         ma_rep_pieces_retirer($db, array_column($parN, 'id'));
+        $annule = $db->prepare('UPDATE rep_pieces SET envoye_client_at = NULL WHERE id = ?');
+        foreach ($nouveaux as $pid) {
+            $annule->execute([$pid]);
+        }
         throw new RuntimeException('La réponse n\'est pas partie (' . $statut . ') : réessayez dans un instant');
     }
     $envois = [['canal' => 'E-mail', 'a' => $client]];
@@ -2356,9 +2417,13 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
         $envois[] = ['canal' => 'E-mail', 'a' => $copie, 'role' => 'copie'];
     }
     $nbImg = count($parN);
+    $nbDoc = count($docsN);
     ma_rep_evenement($db, $id, 'reponse', $nom, 'plateforme', 'Réponse envoyée au client — « ' . $objet . ' »'
-        . ($nbImg ? ' — ' . $nbImg . ' image' . ($nbImg > 1 ? 's' : '') : ''),
-        ['texte' => $message, 'envois' => $envois, 'envoi' => $statut, 'images' => array_values(array_map(fn($p) => ['piece_id' => $p['id'], 'nom' => $p['nom']], $parN))]);
+        . ($nbImg ? ' — ' . $nbImg . ' image' . ($nbImg > 1 ? 's' : '') : '')
+        . ($nbDoc ? ' — ' . $nbDoc . ' fichier' . ($nbDoc > 1 ? 's' : '') . ' : ' . implode(', ', array_column($docsN, 'nom'))
+            . ($joindre ? '' : ' (lien de téléchargement, trop lourd pour être joint)') : ''),
+        ['texte' => $message, 'envois' => $envois, 'envoi' => $statut, 'images' => array_values(array_map(fn($p) => ['piece_id' => $p['id'], 'nom' => $p['nom']], $parN)),
+            'fichiers' => array_values(array_map(fn($d) => ['piece_id' => $d['id'], 'nom' => $d['nom'], 'taille' => $d['taille']], $docsN)), 'joints' => $joindre]);
     // Répondre, c'est prendre la demande en charge (sans second e-mail au client).
     if (($dem['statut'] ?? '') === 'a_traiter') {
         $db->prepare("UPDATE rep_demandes SET statut = 'en_cours', pris_at = COALESCE(pris_at, ?), pris_par = COALESCE(NULLIF(pris_par, ''), ?) WHERE id = ?")
@@ -2372,7 +2437,7 @@ function ma_rep_repondre_client(PDO $db, array $dem, array $user, string $messag
         ->execute(['repondeur', $now, 'ok', 'reponse_client', 'Demande ' . $id . ' : réponse de ' . $nom . ' envoyée à ' . $client . ($copie !== '' ? ' (copie ' . $copie . ')' : '')]);
     $st = $db->prepare('SELECT * FROM rep_demandes WHERE id = ?');
     $st->execute([$id]);
-    return ['demande' => $st->fetch(), 'objet' => $objet, 'copie' => $copie, 'envoi' => $statut];
+    return ['demande' => $st->fetch(), 'objet' => $objet, 'copie' => $copie, 'envoi' => $statut, 'fichiers' => $nbDoc, 'joints' => $joindre];
 }
 
 /**
@@ -3933,7 +3998,7 @@ function ma_rep_pieces_retirer(PDO $db, array $ids): void
 /** Pièces d'une demande, pour l'affichage (sans le nom de fichier interne). */
 function ma_pieces_liste(PDO $db, int $demandeId): array
 {
-    $st = $db->prepare('SELECT id, demande_id, nom, type, taille, source, ajoute_par, erreur, created_at FROM rep_pieces WHERE demande_id = ? ORDER BY id');
+    $st = $db->prepare('SELECT id, demande_id, nom, type, taille, source, ajoute_par, erreur, created_at, envoye_client_at FROM rep_pieces WHERE demande_id = ? ORDER BY id');
     $st->execute([$demandeId]);
     return array_map(fn($p) => $p + ['en_ligne' => in_array($p['type'], MA_PIECES_EN_LIGNE, true)], $st->fetchAll());
 }

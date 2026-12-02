@@ -322,6 +322,7 @@
     oeil: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
     retour: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-1"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    trombone: '<path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
     import: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
     telecharger: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
   };
@@ -639,25 +640,38 @@
   }
 
   // Répondre au client par e-mail : part de l'adresse générique, avec soi-même en copie.
-  function repondre(d) {
+  // Fichiers de tout type : enregistrés d'abord sur la demande (pièces jointes), puis envoyés au client par leur n°.
+  // $coches : pièces de la demande cochées d'avance (bouton « Envoyer au client » sous un fichier).
+  function repondre(d, pieces = [], coches = []) {
     const copie = moi.email ? h(moi.email) : 'votre adresse';
+    const dispo = pieces.filter((p) => !p.erreur && p.source !== 'reponse');
+    const PJ_MAX = 15e6;
     openDrawer('Répondre à ' + (d.contact || d.societe || 'client') + ' — demande n° ' + d.id, `
       <p class="hint" style="margin:0">Envoyé à <b>${h(d.email)}</b> depuis l'adresse du service clients, avec ${copie} en copie.
         L'objet garde le n° de la demande : si le client répond, sa réponse revient ici et vous est transmise.</p>
       <label class="field"><span>Votre réponse</span><textarea name="message" class="inp" rows="10" placeholder="Bonjour${d.contact ? ' ' + h(String(d.contact).split(' ')[0]) : ''},&#10;&#10;…"></textarea></label>
       <div class="frow" style="gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn small" id="repImgBtn" type="button">${ic('plus', 's')}Ajouter une image</button>
-        <span class="hint" style="margin:0;flex:1;min-width:220px">ou collez une capture d'écran (Ctrl+V) dans le texte : elle apparaît à cet endroit dans l'e-mail, et part aussi en pièce jointe.</span>
-        <input type="file" id="repImgFile" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+        <button class="btn small" id="repFicBtn" type="button">${ic('trombone', 's')}Joindre des fichiers</button>
+        <span class="hint" style="margin:0;flex:1;min-width:220px">Tout type de fichier (PDF, ZIP, Word, Excel, plans…), ou glissez-les ici. Une capture d'écran collée (Ctrl+V) dans le texte apparaît à cet endroit de l'e-mail.</span>
+        <input type="file" id="repFicFile" multiple hidden>
       </div>
       <div id="repImgs" class="rep-imgs"></div>
+      <div id="repDocs" class="rep-docs"></div>
+      ${dispo.length ? `<div class="rep-pj"><span class="hint" style="margin:0">Fichiers déjà sur la demande — cochez ceux à envoyer :</span>
+        ${dispo.map((p) => `<label class="rep-pj-l"><input type="checkbox" value="${p.id}"${coches.includes(Number(p.id)) ? ' checked' : ''}>
+          <span>${h(p.nom)} <small class="hint">${h(poids(Number(p.taille) || 0))}${p.envoye_client_at ? ' · déjà envoyé au client' : ''}</small></span></label>`).join('')}</div>` : ''}
+      <p class="hint" id="repPoids" style="margin:0" hidden></p>
       <p class="hint" style="margin:0">Votre nom et votre fonction sont ajoutés en signature, avec le standard. Le message du client est cité en dessous.</p>`,
       '<button class="btn primary" id="repOk">Envoyer la réponse</button>');
     const zone = $('#drawerBody [name=message]');
     zone.focus();
     // Images : collées (Ctrl+V), glissées ou choisies ; « [Image 2] » marque leur place dans le texte.
+    // Autres fichiers : listés sous le texte, joints à l'e-mail et téléchargeables par un lien.
     const imgs = [];
+    const docs = [];
+    const deja = [];
     let num = 0;
+    let dn = 0;
     const enBase64 = (blob) => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, '')); r.onerror = ko; r.readAsDataURL(blob); });
     const alleger = (file) => new Promise((ok) => {
       // Grande photo : 2 200 px de large au plus, en JPEG. Une capture d'écran reste telle quelle.
@@ -679,6 +693,15 @@
       zone.value = avant + ins + apres;
       const p = (avant + ins).length; zone.setSelectionRange(p, p); zone.focus();
     };
+    const cochees = () => $$('#drawerBody .rep-pj input:checked').map((x) => Number(x.value));
+    // Au-delà de 15 Mo en tout, rien n'est joint : le client télécharge par les liens de l'e-mail.
+    const majPoids = () => {
+      const total = imgs.reduce((s, x) => s + x.taille, 0) + docs.reduce((s, x) => s + x.taille, 0)
+        + dispo.filter((p) => cochees().includes(Number(p.id))).reduce((s, p) => s + (Number(p.taille) || 0), 0);
+      const el = $('#repPoids');
+      el.hidden = total <= PJ_MAX;
+      el.textContent = 'Plus de 15 Mo au total (' + poids(total) + ') : les fichiers ne seront pas joints à l\'e-mail, le client les téléchargera par un lien dans l\'e-mail.';
+    };
     const dessiner = () => {
       $('#repImgs').innerHTML = imgs.map((x) => `<figure class="rep-img"><img src="${x.url}" alt=""><figcaption>Image ${x.n} · ${poids(x.taille)}</figcaption>
         <button type="button" data-suppr="${x.n}" title="Retirer l'image">×</button></figure>`).join('');
@@ -689,49 +712,91 @@
         zone.value = zone.value.replace(new RegExp('\\n?\\[Image ' + n + '\\]', 'g'), '');
         dessiner();
       });
+      $('#repDocs').innerHTML = docs.map((x) => `<div class="rep-doc">${ic('trombone', 's')}<span>${h(x.nom)} <small class="hint">${poids(x.taille)}</small></span>
+        <button type="button" data-suppr-doc="${x.n}" title="Retirer le fichier">×</button></div>`).join('');
+      $$('#repDocs [data-suppr-doc]').forEach((b) => b.onclick = () => {
+        const i = docs.findIndex((x) => x.n === Number(b.dataset.supprDoc));
+        if (i >= 0) docs.splice(i, 1);
+        dessiner();
+      });
+      majPoids();
     };
-    const ajouter = async (file) => {
-      if (!/^image\/(png|jpe?g|gif|webp)$/.test(file.type)) return toast('Image non prise en charge : PNG, JPEG, GIF ou WebP', true);
-      if (imgs.length >= 10) return toast('10 images au plus par réponse', true);
+    const ajouterImage = async (file) => {
+      if (imgs.length >= 10) return ajouterDoc(file);
       const blob = file.size > 1.5e6 && file.type !== 'image/gif' ? await alleger(file) : file;
-      if (blob.size > 8e6) return toast('Image trop lourde (8 Mo au plus)', true);
+      if (blob.size > 8e6) return ajouterDoc(file);
       const n = ++num;
       const nom = file.name && !/^image\.(png|jpe?g|gif|webp)$/i.test(file.name) ? file.name.replace(/\.[^.]+$/, '') : 'capture-' + n;
       imgs.push({n, nom, data: await enBase64(blob), url: URL.createObjectURL(blob), taille: blob.size});
       placer('[Image ' + n + ']');
       dessiner();
     };
-    const images = (liste) => [...(liste || [])].map((x) => (x.kind === 'file' ? x.getAsFile() : x)).filter((f) => f && /^image\//.test(f.type));
+    const ajouterDoc = (file) => {
+      if (docs.length + cochees().length >= 20) return toast('20 fichiers au plus par réponse', true);
+      docs.push({n: ++dn, file, nom: file.name || 'fichier', taille: file.size});
+      dessiner();
+    };
+    // Images courantes dans le texte ; tout le reste (et les images trop lourdes) en fichier joint.
+    const ajouter = (file) => (/^image\/(png|jpe?g|gif|webp)$/.test(file.type) ? ajouterImage(file) : ajouterDoc(file));
+    const fichiersDe = (liste) => [...(liste || [])].map((x) => (x.kind === 'file' ? x.getAsFile() : x)).filter((f) => f && typeof f.size === 'number');
     zone.addEventListener('paste', (ev) => {
-      const fichiers = images(ev.clipboardData && ev.clipboardData.items);
+      const fichiers = fichiersDe(ev.clipboardData && ev.clipboardData.items);
       if (!fichiers.length) return;
       ev.preventDefault();
       (async () => { for (const f of fichiers) await ajouter(f); })();
     });
-    zone.addEventListener('dragover', (ev) => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) ev.preventDefault(); });
-    zone.addEventListener('drop', (ev) => {
-      const fichiers = images(ev.dataTransfer && ev.dataTransfer.files);
+    const corps = $('#drawerBody');
+    corps.addEventListener('dragover', (ev) => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) ev.preventDefault(); });
+    corps.addEventListener('drop', (ev) => {
+      const fichiers = fichiersDe(ev.dataTransfer && ev.dataTransfer.files);
       if (!fichiers.length) return;
       ev.preventDefault();
       (async () => { for (const f of fichiers) await ajouter(f); })();
     });
-    $('#repImgBtn').onclick = () => $('#repImgFile').click();
-    $('#repImgFile').onchange = async (ev) => { for (const f of images(ev.target.files)) await ajouter(f); ev.target.value = ''; };
-    $('#repOk').onclick = async () => {
+    $$('#drawerBody .rep-pj input').forEach((c) => c.onchange = majPoids);
+    majPoids();
+    $('#repFicBtn').onclick = () => $('#repFicFile').click();
+    $('#repFicFile').onchange = async (ev) => { for (const f of fichiersDe(ev.target.files)) await ajouter(f); ev.target.value = ''; };
+    const bouton = $('#repOk');
+    bouton.onclick = async () => {
       const message = zone.value.trim();
-      if (!message && !imgs.length) return toast('Écrivez votre réponse', true);
-      const total = imgs.reduce((s, x) => s + x.taille, 0);
-      if (total > 20e6) return toast('Images trop lourdes au total (20 Mo au plus) : retirez-en une', true);
-      $('#repOk').disabled = true;
-      $('#repOk').textContent = imgs.length ? 'Envoi des images…' : 'Envoi…';
+      const nbFichiers = imgs.length + docs.length + deja.length + cochees().length;
+      if (!message && !nbFichiers) return toast('Écrivez votre réponse', true);
+      const totalImg = imgs.reduce((s, x) => s + x.taille, 0);
+      if (totalImg > 20e6) return toast('Images trop lourdes au total (20 Mo au plus) : retirez-en une', true);
+      if (!nbFichiers && /ci[- ]?joint|pi[eè]ces? jointes?|\bPJ\b|en pi[eè]ce jointe|documents? joints?|fichiers? joints?|vous (?:trouverez|transmets|envoie) (?:la|le|les) (?:doc|notice|vue|plan|sch[ée]ma|fichier)/i.test(message)
+        && !confirm('Votre message parle d\'une pièce jointe, mais aucun fichier n\'est joint.\n\nEnvoyer quand même ?')) return;
+      bouton.disabled = true;
       try {
-        const r = await api('rep/demandes/' + d.id + '/repondre', {method: 'POST', body: {message, images: imgs.map(({n, nom, data}) => ({n, nom, data}))}});
+        // Fichiers : enregistrés sur la demande un par un (gros fichiers acceptés) ; pas renvoyés si on réessaie.
+        for (const [i, x] of [...docs].entries()) {
+          bouton.textContent = `Envoi de ${x.nom} (${i + 1}/${docs.length + i}, ${poids(x.taille)})…`;
+          const fd = new FormData();
+          fd.append('fichier', x.file, x.nom);
+          const rep = await fetch('api.php?r=rep/demandes/' + d.id + '/pieces&nom=' + encodeURIComponent(x.nom), {method: 'POST', body: fd});
+          const j = await rep.json().catch(() => ({ok: false, erreur: 'réponse invalide du serveur (' + rep.status + ')'}));
+          const a = (j.ajoutees || [])[0];
+          if (!j.ok || !a || a.erreur) throw new Error(x.nom + ' : ' + (j.erreur || (a && a.erreur) || 'fichier non enregistré'));
+          deja.push(a.id);
+          docs.splice(docs.indexOf(x), 1);
+        }
+        bouton.textContent = imgs.length ? 'Envoi des images…' : 'Envoi…';
+        const r = await api('rep/demandes/' + d.id + '/repondre', {method: 'POST',
+          body: {message, images: imgs.map(({n, nom, data}) => ({n, nom, data})), pieces: [...cochees(), ...deja]}});
         imgs.forEach((x) => URL.revokeObjectURL(x.url));
         closeDrawer();
-        toast('Réponse envoyée' + (imgs.length ? ' avec ' + imgs.length + ' image' + (imgs.length > 1 ? 's' : '') : '') + (r.copie ? ' — copie à ' + r.copie : ''));
+        const nf = Number(r.fichiers) || 0;
+        toast('Réponse envoyée' + (imgs.length ? ' avec ' + imgs.length + ' image' + (imgs.length > 1 ? 's' : '') : '')
+          + (nf ? (imgs.length ? ' et ' : ' avec ') + nf + ' fichier' + (nf > 1 ? 's' : '') + (r.joints === false ? ' (par lien de téléchargement : trop lourd pour être joint)' : '') : '')
+          + (r.copie ? ' — copie à ' + r.copie : ''));
         refreshBadges();
         show('demande', d.id, false);
-      } catch (e) { toast(e.message, true); $('#repOk').disabled = false; $('#repOk').textContent = 'Envoyer la réponse'; }
+      } catch (e) {
+        toast(e.message, true);
+        dessiner();
+        bouton.disabled = false;
+        bouton.textContent = 'Envoyer la réponse';
+      }
     };
   }
 
@@ -816,11 +881,14 @@
   }
 
   const poids = (o) => (o >= 1048576 ? (o / 1048576).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(o / 1024)) + ' Ko');
-  const pieceHtml = (demId) => (p) => {
+  // envoi : la demande a une adresse e-mail, chaque fichier peut être envoyé au client.
+  const pieceHtml = (demId, envoi = false) => (p) => {
     const url = 'api.php?r=rep/demandes/' + demId + '/pieces/' + p.id;
     const legende = `<div class="pj-l"><a href="${url}" target="_blank" rel="noopener">${h(p.nom)}</a>
       <small>${h(poids(Number(p.taille) || 0))} · ${h(p.source === 'email' ? 'reçue avec l\'e-mail' : (p.source === 'reponse' ? 'envoyée au client' : 'ajoutée') + (p.ajoute_par ? ' par ' + p.ajoute_par : ''))} · ${h(fmtDate(p.created_at))}</small>
+      ${p.envoye_client_at && p.source !== 'reponse' ? `<small class="pj-envoyee">${ic('check', 's')}Envoyée au client ${h(fmtDate(p.envoye_client_at))}</small>` : ''}
       ${p.erreur ? `<small style="color:var(--danger)">Non enregistrée : ${h(p.erreur)} — voir l'e-mail d'origine</small>` : `<a href="${url}&telecharger=1" class="hint">Télécharger</a>`}
+      ${envoi && !p.erreur && p.source !== 'reponse' ? `<button class="btn small" data-envoi-piece="${p.id}">${ic('envoi', 's')}${p.envoye_client_at ? 'Renvoyer au client' : 'Envoyer au client'}</button>` : ''}
       ${moi.acces === 'admin' ? `<button class="btn small ghost" data-suppr-piece="${p.id}">Supprimer</button>` : ''}</div>`;
     if (p.erreur) return `<div class="pj">${legende}</div>`;
     if (String(p.type).startsWith('image/') && p.en_ligne) return `<div class="pj"><a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${h(p.nom)}" loading="lazy"></a>${legende}</div>`;
@@ -902,8 +970,9 @@
               ${m.reponse ? `<details class="mo-rep"><summary>Réponse de Claire ADV — ${h(m.reponse_etat)}</summary><div class="texte mo-txt">${h(m.reponse)}</div></details>` : ''}
             </div>`).join('')}</section>` : ''}
           <section class="box2"><h2>Pièces jointes${pieces.length ? ' (' + pieces.length + ')' : ''}</h2>
-            <div class="pieces">${pieces.length ? pieces.map(pieceHtml(d.id)).join('') : '<p class="hint" style="margin:0">Aucune pièce jointe. Les photos, vidéos et documents envoyés par le client avec son e-mail arrivent ici automatiquement.</p>'}</div>
+            <div class="pieces">${pieces.length ? pieces.map(pieceHtml(d.id, !!d.email)).join('') : '<p class="hint" style="margin:0">Aucune pièce jointe. Les photos, vidéos et documents envoyés par le client avec son e-mail arrivent ici automatiquement.</p>'}</div>
             <label class="btn" style="align-self:flex-start;cursor:pointer">${ic('plus', 's')}Ajouter une pièce jointe<input type="file" id="pieceFichier" multiple hidden></label>
+            <span class="hint" style="margin:0">Une pièce ajoutée ici reste interne à l'équipe${d.email ? ' : pour l\'envoyer au client, cliquez sur « Envoyer au client » sous le fichier, ou joignez-la dans « Répondre au client »' : ''}.</span>
             <span class="hint" id="pieceEtat"></span></section>
           <section class="box2 hist-box"><h2>Historique complet</h2>
             <p class="hint" style="margin-top:-6px">Tout ce qui s'est passé : à qui la demande a été envoyée, quand, par quel canal, les messages envoyés au client et ses réponses.</p>
@@ -935,7 +1004,7 @@
       if (a === 'rouvrir') return act({statut: 'en_cours'}, 'Demande rouverte');
       if (a === 'rappel') { $('#rappelForm').hidden = false; $('#rappelDate').focus(); }
       if (a === 'transferer') transferer(d);
-      if (a === 'repondre') repondre(d);
+      if (a === 'repondre') repondre(d, pieces);
     });
     // Corriger ce que Claire a compris (société mal entendue, e-mail manquant…), sur la demande et sur la fiche client.
     const demCorr = $('#demCorr', main);
@@ -987,9 +1056,12 @@
           else erreurs.push(...(j.erreurs || []));
         } catch (e) { erreurs.push(f.name + ' : ' + e.message); }
       }
-      if (erreurs.length) toast(erreurs.join(' — '), true); else toast(fichiers.length > 1 ? 'Pièces jointes ajoutées' : 'Pièce jointe ajoutée');
+      if (erreurs.length) toast(erreurs.join(' — '), true);
+      else toast((fichiers.length > 1 ? 'Pièces jointes ajoutées' : 'Pièce jointe ajoutée') + ' à la demande (interne)'
+        + (d.email ? ' — pour la transmettre au client : « Envoyer au client » sous le fichier' : ''));
       recharger();
     };
+    $$('[data-envoi-piece]', main).forEach((b) => b.onclick = () => repondre(d, pieces, [Number(b.dataset.envoiPiece)]));
     $$('[data-suppr-piece]', main).forEach((b) => b.onclick = async () => {
       if (!confirm('Supprimer cette pièce jointe ?')) return;
       await api('rep/demandes/' + d.id + '/pieces/' + b.dataset.supprPiece, {method: 'DELETE'});
