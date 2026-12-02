@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-12-02a';
+const MA_VERSION = '2026-12-02b';
 
 function ma_config(): array
 {
@@ -414,7 +414,9 @@ function ma_migrate(PDO $pdo, bool $fresh): void
         // L'annuaire est aussi l'équipe de la plateforme : fonction, service, accès et mot de passe.
         // Champs corrigés à la main sur la fiche client : les demandes suivantes ne les écrasent plus.
         // Autres numéros (portable, fixe, standard) auxquels Claire le reconnaît aussi ; source : manuel | import.
-        'rep_clients' => ['champs_corriges' => 'TEXT', 'civilite' => 'TEXT', 'autres_tels' => 'TEXT', 'source' => 'TEXT'],
+        'rep_clients' => ['champs_corriges' => 'TEXT', 'civilite' => 'TEXT', 'autres_tels' => 'TEXT', 'source' => 'TEXT',
+            // Distributeur : marques qu'il vend (codes de la liste des marques) et celle qu'il pousse en priorité.
+            'marques_distribuees' => 'TEXT', 'marque_prioritaire' => 'TEXT'],
         'rep_contacts' => ['membres' => 'TEXT', 'fonction' => 'TEXT', 'service' => 'TEXT', 'acces' => 'TEXT',
             'mdp_hash' => 'TEXT', 'mdp_jeton' => 'TEXT', 'mdp_jeton_exp' => 'TEXT', 'derniere_connexion' => 'TEXT',
             'lien_jeton' => 'TEXT', 'lien_jeton_exp' => 'TEXT', 'lien_envoye_at' => 'TEXT'],
@@ -4808,6 +4810,77 @@ function ma_tels_liste($texte): array
  * Ce qu'une saisie (formulaire ou ligne d'import) dit d'un client, remis au propre : civilité, nom, société,
  * numéros (le premier est le principal), e-mail, site, type, compte, machine et note.
  */
+/**
+ * Marques distribuées (« ABAC, Worthington », « abac / mauguière », liste de codes…) → codes de la liste des marques,
+ * marque prioritaire en tête. La prioritaire s'ajoute à la liste si besoin ; une seule marque est la prioritaire.
+ * Rend [codes séparés par des virgules ou null, code prioritaire ou null].
+ */
+function ma_client_marques($brut, $prio = null): array
+{
+    $liste = is_array($brut) ? $brut : (preg_split('/\s*(?:[,;\/+|]|\bet\b)\s*/u', (string) $brut) ?: []);
+    $codes = [];
+    foreach ($liste as $m) {
+        $code = trim((string) $m) === '' ? '' : ma_rep_marque(trim((string) $m));
+        if ($code !== '' && $code !== 'autre' && !in_array($code, $codes, true)) {
+            $codes[] = $code;
+        }
+    }
+    $p = trim((string) $prio) === '' ? '' : ma_rep_marque(trim((string) $prio));
+    $p = $p === '' || $p === 'autre' ? null : $p;
+    if (!$p && count($codes) === 1) {
+        $p = $codes[0];
+    }
+    if ($p) {
+        $codes = array_values(array_unique([$p, ...$codes]));
+    }
+    return [$codes ? implode(',', $codes) : null, $p];
+}
+
+/** « ABAC (prioritaire), Worthington Creyssensac » : pour Claire et les e-mails. */
+function ma_client_marques_libelle(?string $codes, ?string $prio): string
+{
+    $noms = array_column(ma_rep_listes(ma_db())['marques'], 'libelle', 'code');
+    return implode(', ', array_map(fn($k) => ($noms[$k] ?? $k) . ($k === $prio && count(ma_csv($codes)) > 1 ? ' (prioritaire)' : ''), ma_csv($codes)));
+}
+
+/**
+ * Ce que dit la liste des distributeurs (table « distributeurs », par marque et vendeur) d'une fiche client :
+ * même compte (zéros de tête ignorés), même e-mail ou même téléphone. Rend [marques (codes), vendeurs].
+ */
+function ma_client_liste_distributeurs(PDO $db, array $c): array
+{
+    static $index = null;
+    if ($index === null) {
+        $index = ['compte' => [], 'email' => [], 'tel' => []];
+        $marques = ma_rep_listes($db)['marques'];
+        $codes = [];
+        foreach ($db->query('SELECT marque, vendeur, compte, email, telephone FROM distributeurs')->fetchAll() as $x) {
+            $code = $codes[(string) $x['marque']] ??= ma_rep_marque((string) $x['marque'], null, $marques);
+            $ligne = [$code === 'autre' ? '' : $code, trim((string) $x['vendeur'])];
+            if (($k = ltrim(preg_replace('/\D/', '', (string) $x['compte']), '0')) !== '') {
+                $index['compte'][$k][] = $ligne;
+            }
+            if (($k = mb_strtolower(trim((string) $x['email']))) !== '') {
+                $index['email'][$k][] = $ligne;
+            }
+            if (($k = (string) ma_tel_cle($x['telephone'])) !== '') {
+                $index['tel'][$k][] = $ligne;
+            }
+        }
+    }
+    $lignes = [];
+    if (($k = ltrim(preg_replace('/\D/', '', (string) ($c['compte_distributeur'] ?? '')), '0')) !== '') {
+        $lignes = array_merge($lignes, $index['compte'][$k] ?? []);
+    }
+    if (($k = mb_strtolower(trim((string) ($c['email'] ?? '')))) !== '') {
+        $lignes = array_merge($lignes, $index['email'][$k] ?? []);
+    }
+    foreach (array_filter([$c['tel'] ?? null, ...ma_csv($c['autres_tels'] ?? '')]) as $t) {
+        $lignes = array_merge($lignes, $index['tel'][(string) ma_tel_cle($t)] ?? []);
+    }
+    return [array_values(array_unique(array_filter(array_column($lignes, 0)))), array_values(array_unique(array_filter(array_column($lignes, 1))))];
+}
+
 function ma_client_valeurs(array $b): array
 {
     $txt = fn($k) => trim(preg_replace('/\s+/u', ' ', (string) ($b[$k] ?? '')));
@@ -4853,6 +4926,12 @@ function ma_client_valeurs(array $b): array
     }
     $machine = array_filter(['marque' => $txt('marque'), 'modele' => $txt('modele'), 'numero_serie' => $txt('numero_serie')], fn($x) => $x !== '');
     $v['machine'] = $machine ?: null;
+    // Marques qu'il distribue : c'est un distributeur, même si la colonne Type est vide.
+    [$v['marques_distribuees'], $v['marque_prioritaire']] = ma_client_marques($b['marques_distribuees'] ?? '', $b['marque_prioritaire'] ?? null);
+    if ($v['marques_distribuees'] && !$v['type_client']) {
+        $v['type_client'] = 'distributeur';
+        $v['type_interlocuteur'] = 'distributeur';
+    }
     return $v;
 }
 
@@ -4918,9 +4997,10 @@ function ma_client_creer(PDO $db, array $v, string $source): int
         'civilite' => $v['civilite'], 'contact' => $v['contact'], 'societe' => $v['societe'], 'type_client' => $v['type_client'],
         'type_interlocuteur' => $v['type_interlocuteur'], 'code_postal' => $v['code_postal'], 'departement' => $v['departement'],
         'compte_distributeur' => $v['compte_distributeur'], 'notes' => $v['notes'], 'source' => $source,
+        'marques_distribuees' => $v['marques_distribuees'] ?? null, 'marque_prioritaire' => $v['marque_prioritaire'] ?? null,
         'nb_demandes' => 0, 'created_at' => $now, 'updated_at' => $now];
     $d['champs_corriges'] = implode(',', array_keys(array_filter(array_intersect_key($d, array_flip(['tel', 'email', 'civilite', 'contact',
-        'societe', 'type_client', 'code_postal', 'compte_distributeur'])), fn($x) => $x !== null && $x !== ''))) ?: null;
+        'societe', 'type_client', 'code_postal', 'compte_distributeur', 'marques_distribuees'])), fn($x) => $x !== null && $x !== ''))) ?: null;
     $cid = ma_inserer($db, 'rep_clients', $d);
     ma_client_machine($db, $cid, $v['machine'], $source, $v['code_postal']);
     return $cid;
@@ -4934,7 +5014,7 @@ function ma_client_completer(PDO $db, array $f, array $v, bool $remplacer, strin
 {
     $maj = [];
     $noms = ['civilite' => 'civilité', 'contact' => 'nom', 'societe' => 'société', 'email' => 'e-mail', 'code_postal' => 'code postal',
-        'type_client' => 'type', 'compte_distributeur' => 'compte'];
+        'type_client' => 'type', 'compte_distributeur' => 'compte', 'marques_distribuees' => 'marques distribuées', 'marque_prioritaire' => 'marque prioritaire'];
     foreach (array_keys($noms) as $k) {
         $n = $v[$k] ?? null;
         if ($n !== null && $n !== '' && (trim((string) $f[$k]) === '' || ($remplacer && (string) $f[$k] !== (string) $n))) {
@@ -4986,6 +5066,13 @@ function ma_client_completer(PDO $db, array $f, array $v, bool $remplacer, strin
 function ma_client_import_champ(string $entete): ?string
 {
     $k = preg_replace('/[^a-z0-9]/', '', ma_plat($entete));
+    // Marques d'un distributeur (« Marques distribuées », « Marque prioritaire ») : pas la marque de sa machine.
+    if (preg_match('/^(marques?)?(prioritaire|principale|prio)(marques?)?$|^marques?(prioritaire|principale|prio)/', $k)) {
+        return 'marque_prioritaire';
+    }
+    if ($k === 'marques' || preg_match('/distribu|vendue|representee|marquesdu?distrib/', $k) && str_contains($k, 'marque')) {
+        return 'marques_distribuees';
+    }
     $exact = [
         'civilite' => ['civilite', 'civ', 'titre', 'genre', 'monsieurmadame', 'mmemr'],
         'prenom' => ['prenom', 'firstname', 'prenomducontact'],
@@ -5366,6 +5453,14 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     $out['modele'] = $c['modele'] ?? ($fiche['modele'] ?? null);
     $out['numero_serie'] = $c['numero_serie'] ?? null;
     $out['compte_distributeur'] = $distri['compte'] ?? ($c['compte_distributeur'] ?? null);
+    // Marques qu'il distribue : celles de sa fiche, sinon celles de la liste des distributeurs.
+    $out['marques_distribuees'] = $c['marques_distribuees'] ?? null;
+    $out['marque_prioritaire'] = $c['marque_prioritaire'] ?? null;
+    if (!$out['marques_distribuees'] && ($c || $distri)) {
+        [$ml] = ma_client_liste_distributeurs($db, $c ?: ['compte_distributeur' => $distri['compte'] ?? null, 'email' => $distri['email'] ?? null,
+            'tel' => $distri['telephone'] ?? null]);
+        [$out['marques_distribuees'], $out['marque_prioritaire']] = $ml ? ma_client_marques($ml) : [null, null];
+    }
     $out['nb_demandes'] = (int) ($c['nb_demandes'] ?? 0);
     $out['fidelite'] = $c ? ma_client_fidelite($c) : ($distri ? 'distributeur' : 'nouveau');
     $out['notes'] = $c['notes'] ?? null;
@@ -5420,7 +5515,8 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     $distributeur = $out['type_interlocuteur'] === 'distributeur';
     $p = [];
     $p[] = 'Appelant connu' . ($out['contact'] ? ' : ' . $out['contact'] : '') . ($out['societe'] ? ', ' . $out['societe'] : '')
-        . ($distributeur ? ' (distributeur' . ($out['compte_distributeur'] ? ', compte ' . $out['compte_distributeur'] : '') . ')' : '') . '.';
+        . ($distributeur ? ' (distributeur' . ($out['compte_distributeur'] ? ', compte ' . $out['compte_distributeur'] : '')
+            . ($out['marques_distribuees'] ? ', marques : ' . ma_client_marques_libelle($out['marques_distribuees'], $out['marque_prioritaire']) : '') . ')' : '') . '.';
     // Accueil « Bonjour Monsieur Mortier » sobre (sans fidélité) : activé par le paramètre rep_accueil_nom.
     $accueilNom = ma_param($db, 'rep_accueil_nom', '0') === '1';
     if (!$accueilNom) {

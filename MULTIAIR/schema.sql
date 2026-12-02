@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS rep_clients (
   autres_tels TEXT,               -- autres numéros (clés, séparées par des virgules) : Claire le reconnaît aussi
   source TEXT,                    -- manuel | import (fiche créée avant toute demande)
   champs_corriges TEXT,
+  marques_distribuees TEXT,       -- distributeur : codes des marques qu'il vend (abac,worthington…), prioritaire en tête
+  marque_prioritaire TEXT,        -- distributeur : la marque qu'il pousse en priorité
   created_at TEXT, updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rep_clients_tel ON rep_clients(tel);

@@ -899,6 +899,40 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
   « ci-joint », envoi d'un fichier Excel + ZIP coché, « Envoyer au client » coche le bon fichier, alerte au-delà de
   15 Mo, pas de débordement sur téléphone, aucune erreur JavaScript ; colonne ajoutée sur une base existante.
 
+## Marques distribuées et marque prioritaire des distributeurs (correctif 77, 02/12)
+
+- demande de Cyril : ajouter 13 distributeurs qui vont tester la solution (marque ABAC : compte, contact, portable,
+  e-mail) pour qu'ils soient reconnus quand ils appellent, et savoir de quelle(s) marque(s) chaque distributeur est
+  distributeur (Worthington Creyssensac, Mauguière, ABAC, Pneumatech), souvent avec une marque prioritaire ;
+- fiche client : colonnes `marques_distribuees` (codes de la liste des marques, prioritaire en tête) et
+  `marque_prioritaire` (ajoutées automatiquement) ; `ma_client_marques()` lit « ABAC, Worthington », « abac / mauguière »,
+  « abac et pneumatech », une liste de codes… ; une seule marque = la prioritaire ; une prioritaire non cochée s'ajoute ;
+  des marques renseignées font de la fiche un distributeur si le type est vide ;
+- « Modifier » / « Ajouter un client » : cases « Marques distribuées » et liste « Marque prioritaire », visibles pour un
+  distributeur ; repassé en client direct, les marques sont effacées ; saisies à la main = protégées ;
+- liste des clients : pastilles de marques (★ = prioritaire), filtre « Distributeur ABAC / Worthington… / marque non
+  renseignée », recherche par marque ; lien « Liste des distributeurs par marque et par commercial » vers Répondeur ›
+  Distributeurs (l'ancien fichier de 882 distributeurs Worthington Creyssensac et Mauguière, avec vendeur) ;
+- quand la fiche n'a pas de marques, celles du fichier des distributeurs (même compte, zéros de tête ignorés, même
+  e-mail ou même téléphone) sont proposées en pointillés (« d'après la liste des distributeurs — à confirmer »), avec
+  le vendeur ; rien n'est écrit tout seul ;
+- demande : marques du client dans « Client à rappeler » ; Claire : « Appelant connu : …, Metaf (distributeur, compte
+  0100285770, marques : ABAC) » (« ABAC (prioritaire), Mauguière » s'il en a plusieurs) ;
+- import : colonnes « Marques distribuées » et « Marque prioritaire » reconnues (avant, « Marques… » était lu comme la
+  marque de sa machine) ; modèle à télécharger mis à jour (« Marque machine ») ; un réimport « compléter » remplit les
+  marques d'une fiche qui n'en a pas ;
+- les 13 distributeurs : import en production refusé à Claude par le contrôle de sécurité (écriture en production) ;
+  fichier prêt pour « Clients › Importer une liste », À FAIRE APRÈS la mise en place de ce correctif (sinon la colonne
+  « Marques distribuées » créerait une machine ABAC) ; aperçu fait avant le refus : 13 nouvelles fiches, aucun doublon ;
+  Berger : compte noté « 100282512 » dans le tableau, mis en « 0100282512 » comme les autres ;
+- Brice Piquemoles, directeur commercial ABAC : à ajouter par Cyril dans « Équipe et accès » (rôle « Membre » : dans
+  l'annuaire et dans « Transférer », sans changer le routage) ;
+- testé (base locale neuve) : import du fichier réel (colonnes, 13 fiches ABAC, aucune machine inventée), 5 formes
+  libres de marques, réimport « compléter », contexte de Claire (marque unique, plusieurs, d'après le fichier des
+  distributeurs, appelant seulement dans ce fichier, client direct sans marques), API (prioritaire, prioritaire seule,
+  retour en client direct), navigateur (pastilles, filtre, tiroir prérempli d'après le fichier, prioritaire automatique,
+  demande, lien vers la liste, téléphone, aucune erreur JavaScript), colonnes ajoutées sur une base existante.
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).

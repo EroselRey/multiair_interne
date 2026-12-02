@@ -436,6 +436,13 @@ pre.raw { background: #f7f9fb; border: 1px solid var(--border); border-radius: 1
 /* Images d'une réponse au client */
 .rep-imgs{display:flex;flex-wrap:wrap;gap:12px}
 .rep-imgs:empty{display:none}
+.ctype{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0}
+.pill.marque{background:#e8eef6;color:var(--primary,#0f2f52)}
+.pill.marque.prio{background:var(--primary,#0f2f52);color:#fff}
+.pill.marque.liste{background:transparent;border:1px dashed var(--border-2);color:var(--text-2)}
+.marques{display:inline-flex;flex-wrap:wrap;gap:4px}
+.cl-marques{display:flex;flex-direction:column;gap:12px}
+.cl-marques[hidden]{display:none}
 .rep-docs{display:flex;flex-direction:column;gap:6px}
 .rep-docs:empty{display:none}
 .rep-doc{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);font-size:14px;min-width:0}

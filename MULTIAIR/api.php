@@ -777,7 +777,9 @@ try {
                     $dem['emails'] = ma_demande_emails($db, $id);
                     if (!empty($dem['client_id']) && ($cl = getOne($db, 'rep_clients', (int) $dem['client_id']))) {
                         $dem['client'] = ['id' => (int) $cl['id'], 'nb_demandes' => (int) $cl['nb_demandes'], 'fidelite' => ma_client_fidelite($cl),
-                            'premiere_demande' => $cl['premiere_demande'], 'notes' => $cl['notes']];
+                            'premiere_demande' => $cl['premiere_demande'], 'notes' => $cl['notes'], 'type_client' => $cl['type_client'],
+                            'marques_distribuees' => $cl['marques_distribuees'] ?? null, 'marque_prioritaire' => $cl['marque_prioritaire'] ?? null];
+                        [$dem['client']['marques_liste'], $dem['client']['vendeurs_liste']] = ma_client_liste_distributeurs($db, $cl);
                     }
                     if ($sub3 = ($parts[3] ?? null)) {
                         if ($sub3 === 'historique') {
@@ -1208,8 +1210,14 @@ try {
                         . (trim(implode(' — ', array_filter([$c['contact'], $c['societe']]))) ?: ma_tel_lisible($c['tel'])) . ')' . ($user ? ' par ' . $user['nom'] : ''));
                     out(['ok' => true, 'supprime' => $id]);
                 } elseif (($method === 'PATCH' || $method === 'POST') && $estAdmin) {
-                    $identite = ['contact', 'civilite', 'societe', 'tel', 'email', 'type_client', 'type_interlocuteur', 'code_postal', 'departement', 'compte_distributeur'];
+                    $identite = ['contact', 'civilite', 'societe', 'tel', 'email', 'type_client', 'type_interlocuteur', 'code_postal', 'departement', 'compte_distributeur',
+                        'marques_distribuees', 'marque_prioritaire'];
                     $d = array_intersect_key($body, array_flip([...$identite, 'statut_client', 'notes', 'autres_tels']));
+                    // Marques qu'il distribue (cases cochées ou texte « ABAC, Worthington ») et sa marque prioritaire.
+                    if (array_key_exists('marques_distribuees', $d) || array_key_exists('marque_prioritaire', $d)) {
+                        [$d['marques_distribuees'], $d['marque_prioritaire']] = ma_client_marques($d['marques_distribuees'] ?? ($c['marques_distribuees'] ?? ''),
+                            array_key_exists('marque_prioritaire', $d) ? $d['marque_prioritaire'] : ($c['marque_prioritaire'] ?? null));
+                    }
                     // « Madame de Costert » tapé dans le nom : la civilité va dans son champ (elle l'emporte sur la liste).
                     if (isset($d['contact'])) {
                         [$civTapee, $nomSeul] = ma_civilite_de((string) $d['contact']);
@@ -1273,6 +1281,7 @@ try {
                 $st->execute([(string) $c['email'], $local, '%' . substr($local, -9)]);
                 $c['devis'] = $estAdmin ? $st->fetchAll() : [];
                 $c['reconnaissance'] = ma_client_reconnaitre($db, $c['tel'], $c['email']);
+                [$c['marques_liste'], $c['vendeurs_liste']] = ma_client_liste_distributeurs($db, $c);
                 out(['ok' => true, 'client' => $c]);
             }
             $rows = $db->query('SELECT c.*, (SELECT COUNT(*) FROM rep_demandes d WHERE d.client_id = c.id AND d.statut != \'traite\') AS nb_ouvertes,
@@ -1282,6 +1291,7 @@ try {
                 ORDER BY COALESCE(c.derniere_demande, c.created_at) DESC')->fetchAll();
             foreach ($rows as &$r) {
                 $r['fidelite'] = ma_client_fidelite($r);
+                [$r['marques_liste'], $r['vendeurs_liste']] = ma_client_liste_distributeurs($db, $r);
             }
             unset($r);
             out(['ok' => true, 'rows' => $rows]);
