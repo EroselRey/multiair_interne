@@ -933,6 +933,55 @@ rien, un e-mail pour me prévenir afin que je puisse agir ».
   retour en client direct), navigateur (pastilles, filtre, tiroir prérempli d'après le fichier, prioritaire automatique,
   demande, lien vers la liste, téléphone, aucune erreur JavaScript), colonnes ajoutées sur une base existante.
 
+## Liste unique, reconnaissance par e-mail, marque déduite, marques gérées (correctif 78, 03/12)
+
+Demandes de Cyril : voir tous les clients avec les vendeurs au même endroit ; qu'un client connu soit reconnu même
+quand il appelle d'un autre numéro ; « si la marque n'est pas précisée, il faut essayer de la savoir » (36 demandes
+sur 152 parties par défaut, dont 18 chez Stéphanie) ; les marques gérées par chaque personne de l'équipe (Brice
+Piquemoles : ABAC seulement, d'autres plusieurs) ; « Qui reçoit quoi » clair.
+
+- **Page Clients = liste unique** (administrateurs) : les fiches clients, plus les distributeurs du fichier
+  (Répondeur › Distributeurs) qui n'ont pas de fiche, regroupés par société (même compte, sinon même e-mail), avec
+  marques, commercial et contacts (`ma_distributeurs_fichier()`, clé `fichier` de `GET clients`) ; colonne
+  « Commercial » ; filtres « Jamais en contact (fichier) », par marque, par commercial ; tri par nom ;
+  « Exporter (Excel) » : CSV de la liste affichée (filtres compris, n° de compte gardés en texte) ; clic sur un
+  distributeur du fichier : ses contacts, son commercial, « Créer sa fiche client » (préremplie, marques comprises) ;
+- **Même e-mail, autre numéro** (`ma_client_rattacher`) : adresse personnelle (`ma_email_personnel()` : nom ou prénom
+  dans la partie avant @, pas un mot générique comme sav, contact, direction…) et même personne → la demande va sur sa
+  fiche et le numéro s'ajoute à ses « Autres numéros » (journal `client_numero_ajoute`) ; adresse de société →
+  fiche séparée, comme avant ;
+- **Pendant l'appel** : appelant inconnu → l'outil dit à Claire de le rappeler avec son e-mail une fois donné ;
+  retrouvé par e-mail personnel → « c'est bien lui », pas de nouvelle salutation, identité non redemandée ;
+  par adresse de société → « ne supposez pas que vous parlez à X, demandez-lui son nom » ; consigne VAPI facultative
+  pour la description de l'outil : `docs/vapi/instructions_cowork_9.md` ;
+- **Marque déduite** (`ma_rep_marque_deduite()`, dans `ma_rep_router`) quand elle n'est pas dite ou « inconnue » :
+  marque ou gamme citée dans la demande ; client connu : au SAV sa machine (une seule marque), au commerce sa marque
+  prioritaire de distributeur (fiche, sinon fichier des distributeurs), puis l'inverse ; nom de la société
+  (« Pneumatech ») ; deux marques sans prioritaire → pas de déduction ; une autre marque dite (Kaeser) n'est pas
+  remplacée ; la raison est notée (« Marque non précisée : ABAC déduite (le distributeur ne vend que cette marque) ») ;
+- **Claire** : « Marque de la machine : demandez-la toujours… s'il ne la connaît pas, demandez ce qui est écrit sur
+  la machine » ; distributeur d'une marque : « faites-lui confirmer que sa demande concerne ABAC » ; de plusieurs :
+  « demandez pour quelle marque » ;
+- **Marques gérées** (champ `marques` de l'équipe, déjà présent) : cases dans « Équipe et accès » pour tout le monde,
+  pastilles dans la liste de l'équipe et dans « Qui reçoit quoi » ; dans « Transférer », groupe « Marque de la
+  demande : ABAC » en tête et marques à côté de chaque nom ; elles ne filtrent l'envoi que pour un RSO ou un CTA
+  (avant : pour tous les rôles, sans effet car aucune n'était remplie) ;
+- **Qui reçoit quoi** : encadré « Comment une demande trouve son destinataire » (service, marque dite ou déduite,
+  type, tableaux, sinon responsable du service avec son nom) ; cases sans boîte en orange, avec leur nombre et qui
+  les reçoit (aujourd'hui 5 en commerce : Pneumatech commande d'équipement, « Marque non précisée » ×3, « Toute
+  autre demande commerciale » → Stéphanie) ; « Tester » : marque « Non précisée », téléphone ou e-mail du client,
+  société, « Autre demande commerciale » → la marque déduite s'affiche ;
+- liste des clients : la colonne Canaux avait un style en ligne qui l'empêchait d'être masquée sur écran moyen
+  (décalage de la dernière colonne) : corrigé ;
+- non fait par Claude : Brice Piquemoles n'est pas dans l'équipe (écriture en production refusée à Claude) ;
+- testé (base locale neuve) : 8 adresses personnelles / de société, rattachement (même e-mail perso + fixe → même
+  fiche et numéro ajouté ; e-mail de société ou autre nom → fiche séparée), reconnaissance (inconnu, e-mail perso,
+  e-mail de société, e-mail inconnu, consignes de marque), 11 cas de marque déduite, back-office avec marques toujours
+  destinataire, fichier regroupé (5 lignes → 2 distributeurs, déjà client exclu) ; navigateur : liste unique, filtre
+  commercial, export, fiche du fichier → création préremplie, marques gérées, Transférer, Qui reçoit quoi (encadré,
+  5 cases orange, test Metaf sans marque → CTS commandes ABAC, « ABAC déduite »), téléphone, aucune erreur JavaScript ;
+  tests du correctif 77 rejoués (20/20).
+
 ## Reste à faire
 
 1. Supprimer le scénario 9771233 (clone inactif de Claire ADV avec un message de test en dur).

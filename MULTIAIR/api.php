@@ -909,7 +909,8 @@ try {
                 // Un service n'a besoin que des noms (« pris en charge par »).
                 $rows = $db->query("SELECT * FROM rep_contacts WHERE actif = 1 ORDER BY nom")->fetchAll();
                 out(['ok' => true, 'rows' => array_map(fn($c) => ['id' => (int) $c['id'], 'nom' => $c['nom'], 'fonction' => $c['fonction'], 'role' => $c['role'],
-                    'commentaire' => $c['commentaire'], 'competences' => $c['competences'], 'departements' => $c['departements'], 'service_equipe' => ma_contact_service($c),
+                    'commentaire' => $c['commentaire'], 'competences' => $c['competences'], 'departements' => $c['departements'], 'marques' => $c['marques'],
+                    'service_equipe' => ma_contact_service($c),
                     'joignable' => (bool) ma_liste_emails($c['email'] ?? null)], $rows),
                     'responsables' => array_map(fn($r) => $r ? (int) $r['id'] : null, ma_responsables($db))]);
             }
@@ -1294,7 +1295,8 @@ try {
                 [$r['marques_liste'], $r['vendeurs_liste']] = ma_client_liste_distributeurs($db, $r);
             }
             unset($r);
-            out(['ok' => true, 'rows' => $rows]);
+            // Liste unique : les distributeurs du fichier qui n'ont pas encore de fiche (jamais en contact).
+            out(['ok' => true, 'rows' => $rows, 'fichier' => $estAdmin ? ma_distributeurs_fichier($db, $rows) : []]);
 
         case 'distributeurs':
             if ($sub === 'find') {

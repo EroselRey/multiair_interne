@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Version du code déployé — visible dans api.php?r=ping, dans check.php et dans la page.
-const MA_VERSION = '2026-12-02b';
+const MA_VERSION = '2026-12-03a';
 
 function ma_config(): array
 {
@@ -1561,6 +1561,79 @@ function ma_rep_regle_correspond(array $r, array $c): bool
  * pour le SMS, et le contenu prêt à envoyer (objet, corps HTML, texte du SMS). Rien n'est
  * écrit en base : la même fonction sert à la création d'une demande et au simulateur.
  */
+/** « Inconnue », « ne sait pas », « ? » : la marque n'est pas dite (et non une autre marque, comme Kaeser). */
+function ma_rep_marque_inconnue(?string $m): bool
+{
+    $t = trim(preg_replace('/[^a-z ]/', ' ', ma_plat($m)));
+    return $t === '' || (bool) preg_match('/^(inconnue?|ne sai[st] pas|nsp|non (precisee?|communiquee?|renseignee?|indiquee?)|pas (precisee?|de marque)|aucune|sans|a preciser|na)$/', $t);
+}
+
+/**
+ * Marque non dite : on essaie de la savoir avant d'envoyer la demande, plutôt que de la laisser partir par défaut.
+ * Dans l'ordre : le texte de la demande (modèle ou marque cités), puis ce que l'on sait du client (au SAV d'abord ses
+ * machines, au commerce d'abord les marques qu'il distribue : marque prioritaire, ou sa seule marque ; fichier des
+ * distributeurs), puis le nom de la société (« Pneumatech »). Rend [code, raison] ou ['', ''] si rien de sûr.
+ */
+function ma_rep_marque_deduite(PDO $db, array $d, string $service, array $marques): array
+{
+    $noms = array_column($marques, 'libelle', 'code');
+    // 1. Le texte : une marque ou une gamme citée (« ROLLAIR », « Genesis »…), sauf les mots trop courants.
+    $sures = array_map(fn($x) => ['code' => $x['code'], 'mots' => implode(',', array_filter(ma_csv($x['mots'] ?? ''),
+        fn($m) => !in_array(ma_plat($m), ['cross', 'formula'], true)))], $marques);
+    foreach (['modele', 'resume', 'type_panne', 'besoin_commercial', 'description', 'numero_serie'] as $k) {
+        $t = trim((string) ($d[$k] ?? ''));
+        if ($t !== '' && ($m = ma_rep_marque($t, null, $sures)) !== '' && $m !== 'autre') {
+            return [$m, ($k === 'modele' ? 'modèle « ' . $t . ' »' : 'citée dans la demande')];
+        }
+    }
+    // 2. Le client : sa fiche (par son numéro ou son e-mail), ses machines, les marques qu'il distribue.
+    $tel = ma_tel_cle($d['tel'] ?? $d['telephone'] ?? null);
+    $email = str_contains((string) ($d['email'] ?? ''), '@') ? mb_strtolower(trim((string) $d['email'])) : null;
+    $c = $tel ? ma_client_par_tel($db, $tel) : null;
+    if (!$c && $email) {
+        $q = $db->prepare('SELECT * FROM rep_clients WHERE lower(email) = ? ORDER BY id LIMIT 1');
+        $q->execute([$email]);
+        $c = $q->fetch() ?: null;
+    }
+    $machines = [];
+    if ($c) {
+        $q = $db->prepare('SELECT marque, modele FROM rep_equipements WHERE client_id = ? AND actif = 1');
+        $q->execute([$c['id']]);
+        foreach ($q->fetchAll() as $x) {
+            $m = ma_rep_marque($x['marque'], $x['modele'], $marques);
+            if ($m !== '' && $m !== 'autre') {
+                $machines[$m] = trim((string) $x['modele']) ?: ($noms[$m] ?? $m);
+            }
+        }
+    }
+    $distri = [];
+    $prio = null;
+    if ($c && trim((string) ($c['marques_distribuees'] ?? '')) !== '') {
+        $distri = ma_csv($c['marques_distribuees']);
+        $prio = $c['marque_prioritaire'] ?: (count($distri) === 1 ? $distri[0] : null);
+    } else {
+        [$distri] = ma_client_liste_distributeurs($db, $c ?: ['compte_distributeur' => $d['compte_distributeur'] ?? null, 'email' => $email, 'tel' => $tel]);
+        $prio = count($distri) === 1 ? $distri[0] : null;
+    }
+    $parMachine = count($machines) === 1 ? [array_key_first($machines), 'sa machine connue : ' . reset($machines)] : null;
+    $parDistri = $prio ? [$prio, count($distri) > 1 ? 'marque prioritaire du distributeur' : 'le distributeur ne vend que cette marque'] : null;
+    foreach ($service === 'sav' ? [$parMachine, $parDistri] : [$parDistri, $parMachine] as $x) {
+        if ($x) {
+            return $x;
+        }
+    }
+    // 3. Le nom de la société, s'il porte le nom complet d'une marque.
+    $soc = ma_plat((string) ($d['societe'] ?? ''));
+    foreach ($marques as $x) {
+        foreach (array_filter(preg_split('/[^a-z0-9]+/', ma_plat((string) $x['libelle']) . ' ' . ma_plat((string) $x['code'])) ?: [], fn($w) => strlen($w) >= 4) as $w) {
+            if ($soc !== '' && ma_mot_present($soc, $w)) {
+                return [ma_plat($x['code']), 'nom de la société'];
+            }
+        }
+    }
+    return ['', ''];
+}
+
 function ma_rep_router(PDO $db, array $d): array
 {
     $params = $db->query('SELECT cle, valeur FROM parametres')->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -1579,6 +1652,16 @@ function ma_rep_router(PDO $db, array $d): array
     $equip = $equip === '' ? '' : (str_contains($equip, 'piston') ? 'piston' : 'autre');
     $dep = ma_departement($d['code_postal'] ?? null, $d['departement'] ?? null);
     $notes = [];
+    // Marque non dite : la déduire (texte, client, société) plutôt que d'envoyer la demande par défaut.
+    if ($marque === '' || ($marque === 'autre' && ma_rep_marque_inconnue($d['marque'] ?? null))) {
+        [$deduite, $pourquoi] = ma_rep_marque_deduite($db, $d, $service, $listes['marques']);
+        if ($deduite !== '') {
+            $marque = $deduite;
+            $notes[] = 'Marque non précisée : ' . (array_column($listes['marques'], 'libelle', 'code')[$deduite] ?? $deduite) . ' déduite (' . $pourquoi . ')';
+        } elseif ($marque === 'autre') {
+            $marque = '';
+        }
+    }
     if ($documentSav) {
         $nature = 'schema_electrique';
         $notes[] = 'Schéma ou notice demandé au SAV : envoyé comme une demande commerciale (Devis acquisitions)';
@@ -1589,7 +1672,9 @@ function ma_rep_router(PDO $db, array $d): array
 
     $critere = compact('service', 'marque', 'nature', 'urgent', 'equip') + ['type_client' => $typeClient];
     $correspond = fn(array $r): bool => ma_rep_regle_correspond($r, $critere);
-    $pourLaMarque = fn(array $c) => !ma_csv($c['marques']) || $marque === '' || in_array($marque, ma_csv($c['marques']), true);
+    // Marques gérées : elles filtrent l'envoi pour un RSO ou un CTA (secteur et marque) ; pour les autres, c'est une information.
+    $pourLaMarque = fn(array $c) => !in_array(ma_plat($c['role']), ['rso', 'cta'], true) || !ma_csv($c['marques']) || $marque === ''
+        || in_array($marque, ma_csv($c['marques']), true);
     $duRole = fn(string $role) => array_values(array_filter($contacts,
         fn($c) => ma_plat($c['role']) === ma_plat($role) && $pourLaMarque($c)));
 
@@ -4573,9 +4658,19 @@ function ma_client_rattacher(PDO $db, int $demandeId): ?int
         $q = $db->prepare('SELECT * FROM rep_clients WHERE lower(email) = ? ORDER BY id LIMIT 1');
         $q->execute([$email]);
         $c = $q->fetch() ?: null;
-        // Même e-mail mais un autre numéro déjà connu : c'est une autre personne de la même maison.
+        // Même e-mail mais un autre numéro déjà connu : boîte commune (sav@, contact@…), c'est peut-être un collègue,
+        // fiche séparée. Adresse personnelle de la même personne : c'est elle, son nouveau numéro s'ajoute à sa fiche.
         if ($c && $tel && $c['tel'] && $c['tel'] !== $tel) {
-            $c = null;
+            if (ma_email_personnel($email, $c['contact']) && ma_client_meme_personne($c['contact'], $d['contact'] ?? null)) {
+                $c['autres_tels'] = implode(',', array_values(array_unique([...ma_csv($c['autres_tels'] ?? ''), $tel])));
+                $db->prepare('UPDATE rep_clients SET autres_tels = ?, updated_at = ? WHERE id = ?')->execute([$c['autres_tels'], ma_now(), $c['id']]);
+                $db->prepare('INSERT INTO executions_log(scenario, date, statut, type_evenement, resume) VALUES (?,?,?,?,?)')
+                    ->execute(['plateforme', ma_now(), 'info', 'client_numero_ajoute', 'Fiche client ' . $c['id'] . ' (' . (trim(implode(' — ',
+                        array_filter([$c['contact'], $c['societe']]))) ?: $email) . ') : nouveau numéro ' . ma_tel_lisible($tel) . ' ajouté (même e-mail personnel, demande '
+                        . $demandeId . ')']);
+            } else {
+                $c = null;
+            }
         }
     }
     $now = ma_now();
@@ -4936,6 +5031,87 @@ function ma_client_valeurs(array $b): array
 }
 
 /** Même personne ? Faute de nom d'un côté ou de l'autre, oui ; sinon il faut un nom en commun. */
+/**
+ * Adresse personnelle (prenom.nom@, pnom@, nom@…) plutôt qu'une boîte de société (sav@, contact@, direction@…) :
+ * la partie avant @ contient le nom ou le prénom de la personne (3 lettres ou plus), et n'est pas un mot générique.
+ */
+function ma_email_personnel(?string $email, ?string $contact): bool
+{
+    $local = preg_replace('/[^a-z0-9]/', '', ma_plat((string) strstr((string) $email, '@', true)));
+    if ($local === '' || preg_match('/^(contact|sav|info|infos|accueil|direction|dg|commercial|commerciale|commerce|compta|comptabilite|facturation|service|services'
+        . '|serviceclient|atelier|admin|administration|secretariat|bureau|commande|commandes|devis|achat|achats|technique|support|vente|ventes|magasin'
+        . '|outillage|agence|hello|bonjour|office|mail|noreply|nepasrepondre|exploitation|maintenance|travaux|logistique|livraison|rh)\d*$/', $local)) {
+        return false;
+    }
+    foreach (preg_split('/[^a-z0-9]+/', ma_plat(ma_civilite_de((string) $contact)[1])) ?: [] as $mot) {
+        if (strlen($mot) >= 3 && str_contains($local, $mot)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Fichier des distributeurs (table « distributeurs » : une ligne par marque et par contact), regroupé par société
+ * (même compte, sinon même e-mail) : ceux qui n'ont pas encore de fiche client, pour la liste unique des clients.
+ * $fiches : les fiches clients déjà listées (un distributeur qui en a une n'est pas répété).
+ */
+function ma_distributeurs_fichier(PDO $db, array $fiches): array
+{
+    $connus = ['compte' => [], 'email' => [], 'tel' => []];
+    foreach ($fiches as $f) {
+        if (($k = ltrim(preg_replace('/\D/', '', (string) ($f['compte_distributeur'] ?? '')), '0')) !== '') {
+            $connus['compte'][$k] = true;
+        }
+        if (($k = mb_strtolower(trim((string) ($f['email'] ?? '')))) !== '') {
+            $connus['email'][$k] = true;
+        }
+        foreach (array_filter([$f['tel'] ?? null, ...ma_csv($f['autres_tels'] ?? '')]) as $t) {
+            $connus['tel'][(string) ma_tel_cle($t)] = true;
+        }
+    }
+    $marques = ma_rep_listes($db)['marques'];
+    $codes = [];
+    $groupes = [];
+    foreach ($db->query('SELECT * FROM distributeurs ORDER BY raison_sociale, id')->fetchAll() as $x) {
+        $compte = ltrim(preg_replace('/\D/', '', (string) $x['compte']), '0');
+        $email = mb_strtolower(trim((string) $x['email']));
+        $tel = (string) ma_tel_cle($x['telephone']);
+        $cle = $compte !== '' ? 'c' . $compte : ($email !== '' ? 'e' . $email : ($tel !== '' ? 't' . $tel : 'r' . ma_plat((string) $x['raison_sociale'])));
+        if (!isset($groupes[$cle])) {
+            $groupes[$cle] = ['fichier' => 1, 'cle' => $cle, 'societe' => trim((string) $x['raison_sociale']) ?: null, 'compte_distributeur' => trim((string) $x['compte']) ?: null,
+                'type_client' => 'distributeur', 'nb_demandes' => 0, 'contacts' => [], 'marques_liste' => [], 'vendeurs_liste' => [], 'connu' => false];
+        }
+        $g = &$groupes[$cle];
+        $code = $codes[(string) $x['marque']] ??= ma_rep_marque((string) $x['marque'], null, $marques);
+        if ($code !== '' && $code !== 'autre' && !in_array($code, $g['marques_liste'], true)) {
+            $g['marques_liste'][] = $code;
+        }
+        if (($v = trim((string) $x['vendeur'])) !== '' && !in_array($v, $g['vendeurs_liste'], true)) {
+            $g['vendeurs_liste'][] = $v;
+        }
+        $nom = trim(trim((string) $x['prenom']) . ' ' . trim((string) $x['nom']));
+        $ct = ['contact' => $nom !== '' ? $nom : null, 'email' => $email !== '' ? $email : null, 'tel' => $tel !== '' ? $tel : null];
+        if (($nom !== '' || $email !== '' || $tel !== '') && !in_array($ct, $g['contacts'], true)) {
+            $g['contacts'][] = $ct;
+        }
+        if (($compte !== '' && isset($connus['compte'][$compte])) || ($email !== '' && isset($connus['email'][$email])) || ($tel !== '' && isset($connus['tel'][$tel]))) {
+            $g['connu'] = true;
+        }
+        unset($g);
+    }
+    $out = [];
+    foreach ($groupes as $g) {
+        if ($g['connu']) {
+            continue;
+        }
+        $premier = $g['contacts'][0] ?? [];
+        unset($g['connu']);
+        $out[] = $g + ['contact' => $premier['contact'] ?? null, 'email' => $premier['email'] ?? null, 'tel' => $premier['tel'] ?? null];
+    }
+    return $out;
+}
+
 function ma_client_meme_personne(?string $a, ?string $b): bool
 {
     $mots = fn($s) => array_filter(preg_split('/[^a-z0-9]+/', ma_plat(ma_civilite_de($s)[1])) ?: [], fn($x) => strlen($x) >= 3);
@@ -5346,6 +5522,8 @@ function ma_claire_regles(?string $civilite): string
 {
     $civ = ['M' => 'Monsieur', 'MME' => 'Madame'][strtoupper(trim((string) $civilite))] ?? null;
     return ($civ ? 'Civilité de la fiche : ' . $civ . '.' : 'Civilité inconnue : ne dites ni Monsieur ni Madame tant que la personne ne l\'a pas dit elle-même ; ne la devinez jamais à la voix.')
+        . ' Marque de la machine : demandez-la toujours si elle n\'est pas dite (c\'est elle qui décide quelle équipe reçoit la demande) ;'
+        . ' s\'il ne la connaît pas, demandez ce qui est écrit sur la machine (logo, plaque signalétique) ou son modèle.'
         . ' Numéros de série, références et numéros de pièce : dites-les naturellement. Quand le client en donne un, relisez-le-lui toujours'
         . ' pour confirmation avant de le noter ; s\'il corrige, ou au moindre doute sur ce que vous avez compris (lettres, zéros, nombre de'
         . ' chiffres), demandez-lui gentiment de le redire lentement, par petits groupes, puis relisez-le à nouveau.';
@@ -5417,10 +5595,12 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     $email = str_contains((string) $email, '@') ? mb_strtolower(trim((string) $email)) : null;
     $out = ['connu' => false, 'tel' => $tel];
     $c = $tel ? ma_client_par_tel($db, $tel, 'recent') : null;
+    $parEmail = false;
     if (!$c && $email) {
         $q = $db->prepare('SELECT * FROM rep_clients WHERE lower(email) = ? ORDER BY derniere_demande DESC LIMIT 1');
         $q->execute([$email]);
         $c = $q->fetch() ?: null;
+        $parEmail = (bool) $c;
     }
     // Distributeur de l'annuaire : reconnu même s'il n'a jamais appelé.
     $distri = null;
@@ -5438,7 +5618,12 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
         $fiche = $q->fetch() ?: null;
     }
     if (!$c && !$distri && !$fiche) {
-        $out['contexte'] = 'Appelant inconnu : première prise de contact. Recueillez toutes les informations. ' . ma_claire_regles(null);
+        // Numéro inconnu : il est peut-être client sous un autre numéro. Son e-mail permet de le retrouver en cours d'appel.
+        $out['contexte'] = 'Appelant inconnu : première prise de contact. Recueillez toutes les informations. '
+            . ($email ? 'Cet e-mail ne correspond à aucun client connu : continuez normalement. '
+                : 'Quand il vous a donné son e-mail (épelé et confirmé), appelez de nouveau l\'outil identifier_client avec le seul paramètre email :'
+                . ' s\'il est déjà client, l\'outil vous dira ce que l\'on sait de lui et vous ne lui redemanderez pas ce qui est connu. ')
+            . ma_claire_regles(null);
         return $out;
     }
     $out['connu'] = true;
@@ -5475,6 +5660,13 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
         : ($out['societe'] ? 'Bonjour, vous appelez bien de la part de ' . $out['societe'] . ' ?' : null);
     // Accueil du tout premier message (VAPI « assistant-request ») : toujours prêt, quel que soit rep_accueil_nom.
     $out['accueil_appel'] = $out['accueil'];
+    // Retrouvé par son e-mail en cours d'appel, depuis un numéro qui n'est pas sur sa fiche : il a déjà été salué.
+    // Adresse de société (sav@, contact@…) : peut-être un collègue, on ne suppose pas qui parle.
+    $autreNumero = $parEmail && $tel && !in_array($tel, array_filter([$c['tel'], ...ma_csv($c['autres_tels'] ?? '')]), true);
+    $emailCommun = $autreNumero && !ma_email_personnel($email, $c['contact']);
+    if ($parEmail) {
+        $out['accueil'] = null;
+    }
     // Dernière demande, et celle qui serait encore ouverte : Claire peut dire où elle en est.
     $ouverte = null;
     $derniere = null;
@@ -5544,7 +5736,23 @@ function ma_client_reconnaitre(PDO $db, ?string $tel, ?string $email = null): ar
     }
     $ident = array_filter(['nom et société' => (bool) ($out['contact'] || $out['societe']), 'e-mail ' . $out['email'] => (bool) $out['email'],
         'distributeur' => $distributeur]);
-    if ($out['identite_validee'] && $out['portable']) {
+    if ($distributeur && $out['marques_distribuees']) {
+        $lm = ma_csv($out['marques_distribuees']);
+        $libM = ma_client_marques_libelle($out['marques_distribuees'], $out['marque_prioritaire']);
+        $p[] = count($lm) > 1
+            ? 'Il distribue plusieurs marques (' . $libM . ') : demandez pour quelle marque est sa demande.'
+            : 'Il distribue ' . $libM . ' : si la marque n\'est pas dite, faites-lui confirmer que sa demande concerne ' . $libM . '.';
+    }
+    if ($autreNumero) {
+        $p[] = $emailCommun
+            ? 'Retrouvé par l\'adresse e-mail de sa société (' . $email . '), qui peut être partagée : ne supposez pas que vous parlez à '
+                . ($out['contact'] ?: 'cette personne') . ', demandez-lui son nom. Société, site et matériel connus : faites-les confirmer.'
+            : 'Retrouvé par son e-mail personnel : c\'est bien ' . ($out['contact'] ?: 'ce client') . ', qui appelle d\'un autre numéro que celui de sa fiche.'
+                . ' Ne le resaluez pas.';
+    }
+    if ($emailCommun) {
+        $out['identite_validee'] = false;
+    } elseif ($out['identite_validee'] && ($out['portable'] || $autreNumero)) {
         $p[] = 'Identité déjà validée (nom, société, e-mail ' . $out['email'] . ') : ne la redemandez pas et ne la faites pas confirmer.'
             . ' Reprenez ces informations telles quelles dans la demande. S\'il signale de lui-même un changement, notez-le ;'
             . ' sinon il pourra corriger sur le récapitulatif WhatsApp.';

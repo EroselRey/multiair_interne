@@ -808,7 +808,8 @@
     const actifs = eq.rows.filter((c) => Number(c.actif ?? 1) && joignable(c));
     const resp = eq.responsables || {};
     const nomsResp = {sav: 'Responsable SAV', finance: 'Responsable compta / finance', commercial: 'Responsable commerce', autre: 'Sujets indéterminés', rh: 'Ressources humaines'};
-    const opt = (c, lib) => `<option value="${c.id}">${h(lib || c.nom)}${c.fonction && !lib ? ' — ' + h(c.fonction) : ''}</option>`;
+    const mq = (c) => csvDe(c.marques).map((k) => nomDe(R_MARQUES, k)).join(', ');
+    const opt = (c, lib) => `<option value="${c.id}">${h(lib || c.nom)}${c.fonction && !lib ? ' — ' + h(c.fonction) : ''}${c.marques && !lib ? ' · ' + h(mq(c)) : ''}</option>`;
     const groupe = (t, liste) => liste.length ? `<optgroup label="${h(t)}">${liste.join('')}</optgroup>` : '';
     const parSvc = (s) => actifs.filter((c) => !boite(c) && c.service_equipe === s).sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map((c) => opt(c));
     // Secteur du client : ceux qui couvrent son département (vendeurs, RSO…) sont proposés en premier, rien n'est choisi d'office.
@@ -825,7 +826,10 @@
       .map((x) => (/^\d$/.test(x) ? '0' + x : x)).includes(depDem);
     const duSecteur = actifs.filter((c) => !boite(c) && couvre(c))
       .sort((a, b) => (a.service_equipe === 'commerce' ? 0 : 1) - (b.service_equipe === 'commerce' ? 0 : 1) || a.nom.localeCompare(b.nom, 'fr'));
+    const marqueDem = String(d.marque_norm || '').toLowerCase();
+    const deLaMarque = marqueDem && marqueDem !== 'autre' ? actifs.filter((c) => csvDe(c.marques).includes(marqueDem)).sort((a, b) => a.nom.localeCompare(b.nom, 'fr')) : [];
     const choix = `<select name="cible" class="inp"><option value="">— Choisir —</option>
+      ${groupe('Marque de la demande : ' + nomDe(R_MARQUES, marqueDem), deLaMarque.map((c) => opt(c, boite(c) ? c.nom + (c.competences ? ' — ' + c.competences : '') : '')))}
       ${groupe('Secteur du client (département ' + depDem + ')', duSecteur.map((c) => opt(c)))}
       ${groupe('Responsables de service', Object.entries(nomsResp).map(([k, t]) => { const c = actifs.find((x) => Number(x.id) === Number(resp[k])); return c ? opt(c, t + ' (' + c.nom + ')') : ''; }).filter(Boolean))}
       ${groupe('Finance', parSvc('finance'))}${groupe('SAV', parSvc('sav'))}${groupe('Commerce', parSvc('commerce'))}${groupe('RH', parSvc('rh'))}${groupe('Direction', parSvc('direction'))}
@@ -1110,7 +1114,7 @@
   const FIDELITE = {vip: ['Client VIP', 'admin'], fidele: ['Client fidèle', 'ok'], recurrent: ['Revient', 'info'], nouveau: ['Nouveau', 'muted'],
     a_surveiller: ['À surveiller', 'danger'], distributeur: ['Distributeur', 'info']};
   const fidPill = (f) => FIDELITE[f] ? `<span class="pill ${FIDELITE[f][1]}">${h(FIDELITE[f][0])}</span>` : '';
-  const vueClients = {f: '', q: '', tri: 'recent', page: 0, m: ''};
+  const vueClients = {f: '', q: '', tri: 'recent', page: 0, m: '', com: ''};
   const nomClient = (c) => [c.contact, c.societe].filter(Boolean).join(' — ') || telFr(c.tel) || c.email || 'Client';
   const autresTels = (c) => String(c.autres_tels || '').split(',').filter(Boolean);
   const sansDemande = (c) => !Number(c.nb_demandes);
@@ -1279,69 +1283,138 @@
     };
   };
 
+  // Distributeur du fichier (Répondeur › Distributeurs) sans fiche client : ses contacts, son commercial, et de quoi créer sa fiche.
+  const ficheDistri = (c) => {
+    const champ = (k, v) => v ? `<div><span>${h(k)}</span><b>${v}</b></div>` : '';
+    openDrawer(h(c.societe || 'Distributeur') + ' — fichier des distributeurs', `
+      <p class="hint" style="margin:0">Dans le fichier des distributeurs (Répondeur › Distributeurs), sans fiche client : il ne nous a encore jamais contactés.
+        Claire le reconnaît déjà à un numéro ou à un e-mail de ce fichier.</p>
+      <div class="kvg">${champ('Société', h(c.societe || ''))}${champ('Compte distributeur', h(c.compte_distributeur || ''))}
+        ${champ('Marques', marquesDe(c).codes.length ? `<span class="marques">${marquesPills(c)}</span>` : '')}${champ('Commercial', h((c.vendeurs_liste || []).join(', ')))}</div>
+      <h3 style="margin:4px 0 0;font-size:15px">Contacts (${(c.contacts || []).length})</h3>
+      ${(c.contacts || []).map((x) => `<div class="frow" style="justify-content:space-between;border-top:1px solid #eef1f4;padding-top:8px;flex-wrap:wrap;gap:4px 12px">
+        <b>${h(x.contact || '—')}</b><span>${x.email ? `<a href="mailto:${h(x.email)}">${h(x.email)}</a>` : ''}${x.tel ? ' · <a href="tel:+' + h(x.tel) + '">' + h(telFr(x.tel)) + '</a>' : ''}</span></div>`).join('')
+        || '<p class="hint" style="margin:0">Aucun contact dans le fichier.</p>'}`,
+      ADMIN ? '<button class="btn primary" id="fdCreer">Créer sa fiche client</button>' : '');
+    const b = $('#fdCreer');
+    if (b) b.onclick = () => {
+      closeDrawer();
+      ficheClient({type_client: 'distributeur', type_interlocuteur: 'distributeur', societe: c.societe, contact: c.contact, tel: c.tel, email: c.email,
+        compte_distributeur: c.compte_distributeur, marques_distribuees: (c.marques_liste || []).join(','),
+        marque_prioritaire: (c.marques_liste || []).length === 1 ? c.marques_liste[0] : ''});
+    };
+  };
+
+  // Export de la liste affichée (filtres compris) : CSV lisible par Excel (point-virgule, UTF-8, n° de compte gardés en texte).
+  const exporterClients = (rows) => {
+    const estD = (c) => c.type_client === 'distributeur' || c.type_interlocuteur === 'distributeur';
+    const cols = [
+      ['Origine', (c) => (c.fichier ? 'Fichier distributeurs (jamais en contact)' : 'Fiche client')],
+      ['Société', (c) => c.societe], ['Contact', (c) => c.contact], ['Civilité', (c) => c.civilite],
+      ['Téléphone', (c) => telFr(c.tel)], ['Autres numéros', (c) => autresTels(c).map(telFr).join(' / ')], ['E-mail', (c) => c.email],
+      ['Type', (c) => (estD(c) ? 'Distributeur' : 'Client direct')],
+      ['Compte distributeur', (c) => (c.compte_distributeur && /^\d+$/.test(c.compte_distributeur) ? '="' + c.compte_distributeur + '"' : c.compte_distributeur)],
+      ['Marques', (c) => marquesDe(c).codes.map((k) => nomDe(R_MARQUES, k)).join(', ')],
+      ['Marque prioritaire', (c) => (marquesDe(c).prio ? nomDe(R_MARQUES, marquesDe(c).prio) : '')],
+      ['Marques d\'après le fichier', (c) => (marquesDe(c).liste ? 'oui' : '')],
+      ['Commercial', (c) => (c.vendeurs_liste || []).join(', ')],
+      ['Code postal', (c) => c.code_postal], ['Demandes', (c) => (c.fichier ? '' : c.nb_demandes)],
+      ['Dernier contact', (c) => (c.derniere_demande ? fmtDate(c.derniere_demande, false) : '')],
+      ['Autres contacts (fichier)', (c) => (c.contacts || []).slice(1).map((x) => [x.contact, x.email, telFr(x.tel)].filter(Boolean).join(' ')).join(' | ')],
+    ];
+    const cell = (v) => { const s = String(v ?? '').replace(/\r?\n/g, ' '); return /[;"]/.test(s) && !s.startsWith('="') ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const csv = '﻿' + [cols.map(([t]) => t).join(';'), ...rows.map((c) => cols.map(([, f]) => cell(f(c))).join(';'))].join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
+    a.download = 'clients_distributeurs_multiair_' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast(rows.length + ' ligne' + (rows.length > 1 ? 's' : '') + ' exportée' + (rows.length > 1 ? 's' : ''));
+  };
+
   tabs.clients = async () => {
     const [r] = await Promise.all([api('clients'), chargerListes().catch(() => {})]);
-    const tous = r.rows;
+    // Liste unique : les fiches clients, puis (administrateurs) les distributeurs du fichier qui ne nous ont jamais contactés.
+    const tous = [...r.rows, ...(r.fichier || [])];
+    const estDistri = (c) => c.type_client === 'distributeur' || c.type_interlocuteur === 'distributeur';
+    const commerciaux = [...new Set(tous.flatMap((c) => c.vendeurs_liste || []))].sort((a, b) => a.localeCompare(b, 'fr'));
     const FILTRES = {
       '': () => true,
       fideles: (c) => ['fidele', 'vip'].includes(c.fidelite),
       reviennent: (c) => Number(c.nb_demandes) >= 2,
       nouveaux: (c) => Number(c.nb_demandes) === 1,
-      attente: sansDemande,
-      distributeurs: (c) => c.type_client === 'distributeur' || c.type_interlocuteur === 'distributeur',
-      directs: (c) => c.type_client !== 'distributeur' && c.type_interlocuteur !== 'distributeur',
+      attente: (c) => !c.fichier && sansDemande(c),
+      distributeurs: estDistri,
+      directs: (c) => !estDistri(c),
       ouvertes: (c) => Number(c.nb_ouvertes) > 0,
+      fichier: (c) => !!c.fichier,
     };
     const quandC = (c) => String(c.derniere_demande || c.created_at || '');
+    const nomC = (c) => String(c.societe || c.contact || c.email || '').trim();
+    const filtrer = () => {
+      const q = vueClients.q.toLowerCase();
+      const rows = tous.filter(FILTRES[vueClients.f] || FILTRES[''])
+        .filter((c) => !vueClients.m || (vueClients.m === 'aucune' ? estDistri(c) && !marquesDe(c).codes.length : marquesDe(c).codes.includes(vueClients.m)))
+        .filter((c) => !vueClients.com || (vueClients.com === 'aucun' ? !(c.vendeurs_liste || []).length : (c.vendeurs_liste || []).includes(vueClients.com)))
+        .filter((c) => !q || [c.contact, c.societe, c.email, c.tel, telFr(c.tel), ...autresTels(c), ...autresTels(c).map(telFr), c.departement, c.code_postal, c.marque,
+          c.compte_distributeur, ...marquesDe(c).codes.map((k) => nomDe(R_MARQUES, k)), ...(c.vendeurs_liste || []),
+          ...(c.contacts || []).flatMap((x) => [x.contact, x.email, x.tel, telFr(x.tel)])].join(' ').toLowerCase().includes(q));
+      return rows.sort(vueClients.tri === 'nombre' ? (a, b) => b.nb_demandes - a.nb_demandes || quandC(b).localeCompare(quandC(a))
+        : vueClients.tri === 'nom' ? (a, b) => nomC(a).localeCompare(nomC(b), 'fr') : (a, b) => quandC(b).localeCompare(quandC(a)));
+    };
     const render = () => {
-      const estDistri = (c) => c.type_client === 'distributeur' || c.type_interlocuteur === 'distributeur';
-      let rows = tous.filter(FILTRES[vueClients.f] || FILTRES['']).filter((c) => !vueClients.m
-        || (vueClients.m === 'aucune' ? estDistri(c) && !marquesDe(c).codes.length : marquesDe(c).codes.includes(vueClients.m))).filter((c) => !vueClients.q
-        || [c.contact, c.societe, c.email, c.tel, telFr(c.tel), ...autresTels(c), ...autresTels(c).map(telFr), c.departement, c.code_postal, c.marque, c.compte_distributeur,
-          ...marquesDe(c).codes.map((k) => nomDe(R_MARQUES, k))]
-          .join(' ').toLowerCase().includes(vueClients.q.toLowerCase()));
-      rows = rows.sort(vueClients.tri === 'nombre' ? (a, b) => b.nb_demandes - a.nb_demandes || quandC(b).localeCompare(quandC(a))
-        : (a, b) => quandC(b).localeCompare(quandC(a)));
+      const rows = filtrer();
       const pages = Math.max(1, Math.ceil(rows.length / 50));
       vueClients.page = Math.min(vueClients.page, pages - 1);
       const tranche = rows.slice(vueClients.page * 50, (vueClients.page + 1) * 50);
       const n = (f) => tous.filter(FILTRES[f]).length;
-      const typePill = (c) => (sansDemande(c) && !c.statut_client ? `<span class="pill muted">${c.source === 'import' ? 'Importé' : 'Ajouté à la main'}</span>` : fidPill(c.fidelite));
-      const modif = (i) => (ADMIN ? `<button class="btn small cmod" data-cmod="${i}" title="Modifier ses coordonnées" aria-label="Modifier">${ic('note', 's')}</button>` : '');
+      const typePill = (c) => (c.fichier ? '<span class="pill muted" title="Dans le fichier des distributeurs, jamais en contact">Fichier</span>'
+        : sansDemande(c) && !c.statut_client ? `<span class="pill muted">${c.source === 'import' ? 'Importé' : 'Ajouté à la main'}</span>` : fidPill(c.fidelite));
+      const modif = (i, c) => (!ADMIN ? '' : c.fichier
+        ? `<button class="btn small cmod" data-ccree="${i}" title="Créer sa fiche client" aria-label="Créer sa fiche client">${ic('plus', 's')}</button>`
+        : `<button class="btn small cmod" data-cmod="${i}" title="Modifier ses coordonnées" aria-label="Modifier">${ic('note', 's')}</button>`);
+      const vendeurs = (c) => (c.vendeurs_liste || []).join(', ');
       main.innerHTML = `
-        <div class="page-head"><div class="t"><h1>Clients</h1><p>Tous ceux qui nous ont contactés, et ceux que vous ajoutez ou importez. Claire les reconnaît à leur numéro ou à leur e-mail.
-          <a href="#repondeur" id="cListeDistri">Liste des distributeurs par marque et par commercial →</a></p></div>
+        <div class="page-head"><div class="t"><h1>Clients</h1><p>Tous ceux qui nous ont contactés, ceux que vous ajoutez ou importez${r.fichier && r.fichier.length ? ', et les distributeurs du fichier avec leur commercial' : ''}.
+          Claire les reconnaît à leur numéro ou à leur e-mail.</p></div>
           <div class="frow" style="gap:10px;flex-wrap:wrap">
-            <label class="search">${ic('search', 's')}<input type="search" id="cq" placeholder="Nom, société, téléphone, e-mail…" aria-label="Rechercher" value="${h(vueClients.q)}"></label>
+            <label class="search">${ic('search', 's')}<input type="search" id="cq" placeholder="Nom, société, téléphone, e-mail, commercial…" aria-label="Rechercher" value="${h(vueClients.q)}"></label>
+            <button class="btn" id="cExport" title="La liste affichée, filtres compris">${ic('telecharger', 's')}Exporter (Excel)</button>
             ${ADMIN ? `<button class="btn" id="cImp">${ic('import', 's')}Importer une liste</button><button class="btn primary" id="cAjout">${ic('plus', 's')}Ajouter un client</button>` : ''}</div></div>
         <div class="tiles">
-          <button class="tile" data-cf=""><b>${tous.length}</b><span>Clients et contacts</span></button>
+          <button class="tile" data-cf=""><b>${tous.length}</b><span>Clients et distributeurs</span></button>
           <button class="tile bleu" data-cf="reviennent"><b>${n('reviennent')}</b><span>Nous ont contactés plusieurs fois</span></button>
           <button class="tile vert" data-cf="fideles"><b>${n('fideles')}</b><span>Clients fidèles (3 demandes ou plus)</span></button>
           <button class="tile orange" data-cf="distributeurs"><b>${n('distributeurs')}</b><span>Distributeurs</span></button>
         </div>
         <div class="panel filtres" style="margin-top:16px"><div class="frow"><span class="lab">Afficher</span>
-          ${[['', 'Tous'], ['reviennent', 'Qui reviennent'], ['fideles', 'Fidèles'], ['nouveaux', 'Nouveaux'], ['attente', 'Ajoutés, pas encore de demande'], ['distributeurs', 'Distributeurs'], ['directs', 'Clients directs'], ['ouvertes', 'Avec une demande ouverte']]
-            .filter(([v]) => v !== 'attente' || n('attente')).map(([v, t]) => `<button class="chip ${vueClients.f === v ? 'on' : ''}" data-cf="${v}">${t} · ${n(v)}</button>`).join('')}
+          ${[['', 'Tous'], ['reviennent', 'Qui reviennent'], ['fideles', 'Fidèles'], ['nouveaux', 'Nouveaux'], ['attente', 'Ajoutés, pas encore de demande'], ['distributeurs', 'Distributeurs'],
+            ['directs', 'Clients directs'], ['ouvertes', 'Avec une demande ouverte'], ['fichier', 'Jamais en contact (fichier)']]
+            .filter(([v]) => !['attente', 'fichier'].includes(v) || n(v)).map(([v, t]) => `<button class="chip ${vueClients.f === v ? 'on' : ''}" data-cf="${v}">${t} · ${n(v)}</button>`).join('')}
           <select id="cmarque" aria-label="Marque distribuée" style="margin-left:auto"><option value="">Toutes les marques</option>
             ${MARQUES_DISTRI().map(([k, t]) => `<option value="${h(k)}" ${vueClients.m === k ? 'selected' : ''}>Distributeur ${h(t)}</option>`).join('')}
             <option value="aucune" ${vueClients.m === 'aucune' ? 'selected' : ''}>Distributeur, marque non renseignée</option></select>
+          ${commerciaux.length ? `<select id="ccom" aria-label="Commercial"><option value="">Tous les commerciaux</option>
+            ${commerciaux.map((v) => `<option value="${h(v)}" ${vueClients.com === v ? 'selected' : ''}>${h(v)}</option>`).join('')}
+            <option value="aucun" ${vueClients.com === 'aucun' ? 'selected' : ''}>Sans commercial connu</option></select>` : ''}
           <select id="ctri" aria-label="Trier"><option value="recent" ${vueClients.tri === 'recent' ? 'selected' : ''}>Contact le plus récent</option>
-            <option value="nombre" ${vueClients.tri === 'nombre' ? 'selected' : ''}>Le plus de demandes</option></select></div></div>
+            <option value="nombre" ${vueClients.tri === 'nombre' ? 'selected' : ''}>Le plus de demandes</option>
+            <option value="nom" ${vueClients.tri === 'nom' ? 'selected' : ''}>Nom (A → Z)</option></select></div></div>
         <div class="panel dl cl" style="margin-top:16px">
-          <div class="row head"><span>CLIENT</span><span>TYPE</span><span>DEMANDES</span><span>SERVICES</span><span>CANAUX</span><span>SITE · MATÉRIEL</span><span>DERNIER CONTACT</span></div>
+          <div class="row head"><span>CLIENT</span><span>TYPE</span><span>COMMERCIAL</span><span>DEMANDES</span><span>SERVICES</span><span>CANAUX</span><span>SITE · MATÉRIEL</span><span>DERNIER CONTACT</span></div>
           ${tranche.map((c, i) => `<div class="row" data-i="${i}" role="link" tabindex="0">
-            <span class="two"><b>${h(c.societe || c.contact || telFr(c.tel) || c.email)}</b><span>${h([c.societe ? c.contact : '', telFr(c.tel) || c.email].filter(Boolean).join(' · '))}${autresTels(c).length ? ' +' + autresTels(c).length : ''}</span></span>
+            <span class="two"><b>${h(c.societe || c.contact || telFr(c.tel) || c.email)}</b><span>${h([c.societe ? c.contact : '', telFr(c.tel) || c.email].filter(Boolean).join(' · '))}${autresTels(c).length ? ' +' + autresTels(c).length : ''}${(c.contacts || []).length > 1 ? ' +' + ((c.contacts.length - 1)) + ' contact' + (c.contacts.length > 2 ? 's' : '') : ''}</span></span>
             <span class="ctype">${typePill(c)}${estDistri(c) ? '<span class="pill">Distributeur</span>' + marquesPills(c) : ''}</span>
-            <span class="two"><b>${c.nb_demandes}</b><span>${sansDemande(c) ? 'aucune encore' : Number(c.nb_ouvertes) ? c.nb_ouvertes + ' ouverte' + (c.nb_ouvertes > 1 ? 's' : '') : 'toutes traitées'}${Number(c.nb_urgences) ? ' · ' + c.nb_urgences + ' urgence' + (c.nb_urgences > 1 ? 's' : '') : ''}</span></span>
+            <span class="txt">${h(vendeurs(c) || '—')}</span>
+            ${c.fichier ? '<span class="two"><b>—</b><span>jamais en contact</span></span><span></span><span></span>'
+              : `<span class="two"><b>${c.nb_demandes}</b><span>${sansDemande(c) ? 'aucune encore' : Number(c.nb_ouvertes) ? c.nb_ouvertes + ' ouverte' + (c.nb_ouvertes > 1 ? 's' : '') : 'toutes traitées'}${Number(c.nb_urgences) ? ' · ' + c.nb_urgences + ' urgence' + (c.nb_urgences > 1 ? 's' : '') : ''}</span></span>
             <span class="txt">${h(String(c.services || '').split(',').filter(Boolean).map((x) => SERVICES[x] || x).join(', '))}</span>
-            <span style="display:flex;gap:6px">${String(c.canaux || '').split(',').filter(Boolean).map((k) => `<span title="${h(CANAUX[k] || k)}">${ic(k, 's')}</span>`).join('')}</span>
-            <span class="txt">${h([c.code_postal || c.departement, [c.marque, c.modele].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '—')}</span>
-            <span class="cder"><span class="two">${c.derniere_demande ? `<b>${h(quand(c.derniere_demande))}</b><span>${h(rel(c.derniere_demande))}</span>` : `<b>Pas encore</b><span title="Fiche créée le ${h(fmtDate(c.created_at, false))}">fiche du ${h(fmtDate(c.created_at, false).slice(0, 5))}</span>`}</span>${modif(i)}</span>
-            <span class="m1"><b>${h(c.societe || c.contact || telFr(c.tel))}</b><span>${sansDemande(c) ? h(ajouteLe(c)) + ', pas encore de demande' : `${c.nb_demandes} demande${c.nb_demandes > 1 ? 's' : ''} · ${h(rel(c.derniere_demande))}`}</span></span>
-            <span class="m2">${typePill(c)}${estDistri(c) ? marquesPills(c) : ''}${modif(i)}</span>
+            <span class="ccan">${String(c.canaux || '').split(',').filter(Boolean).map((k) => `<span title="${h(CANAUX[k] || k)}">${ic(k, 's')}</span>`).join('')}</span>`}
+            <span class="txt">${h(c.fichier ? (c.compte_distributeur ? 'compte ' + c.compte_distributeur : '—') : [c.code_postal || c.departement, [c.marque, c.modele].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '—')}</span>
+            <span class="cder"><span class="two">${c.fichier ? '<b>Jamais</b><span>fichier distributeurs</span>' : c.derniere_demande ? `<b>${h(quand(c.derniere_demande))}</b><span>${h(rel(c.derniere_demande))}</span>` : `<b>Pas encore</b><span title="Fiche créée le ${h(fmtDate(c.created_at, false))}">fiche du ${h(fmtDate(c.created_at, false).slice(0, 5))}</span>`}</span>${modif(i, c)}</span>
+            <span class="m1"><b>${h(c.societe || c.contact || telFr(c.tel))}</b><span>${c.fichier ? 'Fichier distributeurs' + (vendeurs(c) ? ' · ' + h(vendeurs(c)) : '') : sansDemande(c) ? h(ajouteLe(c)) + ', pas encore de demande' : `${c.nb_demandes} demande${c.nb_demandes > 1 ? 's' : ''} · ${h(rel(c.derniere_demande))}`}</span></span>
+            <span class="m2">${typePill(c)}${estDistri(c) ? marquesPills(c) : ''}${modif(i, c)}</span>
           </div>`).join('') || `<div class="vide" style="border:0">${tous.length ? 'Aucun client ne correspond.' : 'Aucun client pour l\'instant.'}</div>`}
-          <div class="pied"><span>${rows.length} client${rows.length > 1 ? 's' : ''}</span>${pages > 1 ? `<span>
+          <div class="pied"><span>${rows.length} ligne${rows.length > 1 ? 's' : ''}${ADMIN ? ' · <a href="#repondeur" id="cListeDistri">fichier des distributeurs (Répondeur) →</a>' : ''}</span>${pages > 1 ? `<span>
             <button class="btn small" data-cpage="-1" ${vueClients.page === 0 ? 'disabled' : ''}>‹ Précédents</button> Page ${vueClients.page + 1} / ${pages}
             <button class="btn small" data-cpage="1" ${vueClients.page >= pages - 1 ? 'disabled' : ''}>Suivants ›</button></span>` : ''}</div>
         </div>`;
@@ -1350,12 +1423,20 @@
       $$('[data-cf]', main).forEach((b) => b.onclick = () => { vueClients.f = b.dataset.cf; vueClients.page = 0; render(); });
       $('#ctri', main).onchange = (e) => { vueClients.tri = e.target.value; render(); };
       $('#cmarque', main).onchange = (e) => { vueClients.m = e.target.value; vueClients.page = 0; render(); };
+      const com = $('#ccom', main);
+      if (com) com.onchange = (e) => { vueClients.com = e.target.value; vueClients.page = 0; render(); };
+      $('#cExport', main).onclick = () => exporterClients(filtrer());
       // Le fichier des distributeurs (Worthington, Mauguière…), rangé dans Répondeur › Distributeurs.
-      $('#cListeDistri', main).onclick = (e) => { e.preventDefault(); repSub.v = 'distributeurs'; show('repondeur'); };
+      const ld = $('#cListeDistri', main);
+      if (ld) ld.onclick = (e) => { e.preventDefault(); repSub.v = 'distributeurs'; show('repondeur'); };
       $$('[data-cpage]', main).forEach((b) => b.onclick = () => { vueClients.page += Number(b.dataset.cpage); render(); window.scrollTo(0, 0); });
-      $$('.cl .row[data-i]', main).forEach((el) => { const go = () => show('client', tranche[Number(el.dataset.i)].id); el.onclick = go; el.onkeydown = (e) => { if (e.key === 'Enter' && e.target === el) go(); }; });
-      // Modifier directement depuis la liste, sans ouvrir la fiche.
+      $$('.cl .row[data-i]', main).forEach((el) => {
+        const go = () => { const c = tranche[Number(el.dataset.i)]; if (c.fichier) ficheDistri(c); else show('client', c.id); };
+        el.onclick = go; el.onkeydown = (e) => { if (e.key === 'Enter' && e.target === el) go(); };
+      });
+      // Modifier directement depuis la liste, sans ouvrir la fiche ; distributeur du fichier : créer sa fiche.
       $$('[data-cmod]', main).forEach((b) => b.onclick = (e) => { e.stopPropagation(); ficheClient(tranche[Number(b.dataset.cmod)], () => show('clients', null, false)); });
+      $$('[data-ccree]', main).forEach((b) => b.onclick = (e) => { e.stopPropagation(); ficheDistri(tranche[Number(b.dataset.ccree)]); });
       if (ADMIN) {
         $('#cAjout', main).onclick = () => ficheClient({type_client: 'direct'});
         $('#cImp', main).onclick = importerClients;
@@ -1542,8 +1623,10 @@
     $$('#drawerBody [data-vc]').forEach((b) => b.onclick = () => { b.disabled = true; voirComme(avec.find((c) => String(c.id) === b.dataset.vc)); });
   }
 
+  // Marques dont une personne (ou une boîte) s'occupe : pastilles.
+  const marquesEquipe = (c) => csvDe(c && c.marques).map((k) => `<span class="pill marque">${h(nomDe(R_MARQUES, k))}</span>`).join('');
   tabs.equipe = async () => {
-    const r = await api('equipe');
+    const [r] = await Promise.all([api('equipe'), chargerListes().catch(() => {})]);
     const estBoite = (c) => c.role === 'boite' || /bo[iî]te partag/i.test(c.commentaire || '');
     const gens = r.rows.filter((c) => !estBoite(c));
     const boites = r.rows.filter(estBoite);
@@ -1563,7 +1646,7 @@
     const RESP = [['sav', 'SAV'], ['finance', 'Compta / finance'], ['commercial', 'Commerce'], ['autre', 'Sujet indéterminé'], ['rh', 'RH (candidatures)']];
     const render = () => {
       const liste = gens.filter((c) => (!vueEquipe.service || c.service_equipe === vueEquipe.service)
-        && (!vueEquipe.q || [c.nom, c.email, c.fonction, c.departements].join(' ').toLowerCase().includes(vueEquipe.q.toLowerCase())));
+        && (!vueEquipe.q || [c.nom, c.email, c.fonction, c.departements, ...csvDe(c.marques).map((k) => nomDe(R_MARQUES, k))].join(' ').toLowerCase().includes(vueEquipe.q.toLowerCase())));
       main.innerHTML = `
         <div class="page-head"><div class="t"><h1>Équipe et accès</h1><p>Qui fait partie de l'équipe, comment le joindre, et ce qu'il voit sur la plateforme.</p></div>
           <div class="frow" style="gap:10px;flex-wrap:wrap"><button class="btn" id="voirCommeEq">${ic('oeil', 's')}Voir comme…</button>
@@ -1583,7 +1666,7 @@
             <div class="row head"><span>NOM</span><span>FONCTION</span><span>E-MAIL</span><span>PORTABLE</span><span>DÉPARTEMENTS</span><span>ACCÈS</span><span>CONNEXION</span></div>
             ${liste.map((c) => `<div class="row" data-c="${c.id}" role="link" tabindex="0" style="${Number(c.actif) ? '' : 'opacity:.55'}">
               <span class="two"><b>${h(c.nom)}</b><span>${h(({sav: 'SAV', commerce: 'Commerce', finance: 'Finance', rh: 'RH', direction: 'Direction'})[c.service_equipe] || '')}${Number(c.actif) ? '' : ' · inactif'}</span></span>
-              <span class="txt">${h(c.fonction || nomDe(ROLES_ROUTAGE, c.role))}</span><span class="txt">${h(c.email || '—')}</span><span class="txt">${h(tel(c.mobile) || '—')}</span>
+              <span class="txt">${h(c.fonction || nomDe(ROLES_ROUTAGE, c.role))}${c.marques ? `<span class="marques" style="display:flex;margin-top:3px">${marquesEquipe(c)}</span>` : ''}</span><span class="txt">${h(c.email || '—')}</span><span class="txt">${h(tel(c.mobile) || '—')}</span>
               <span class="txt">${h(c.departements ? c.departements.split(/[,;]/).length + ' dpts · ' + c.departements.split(/[,;]/).slice(0, 3).join(',') + '…' : '—')}</span>
               <span>${acces(c)}</span><span>${connexion(c)}</span>
               <span class="m1"><b>${h(c.nom)}</b><span>${h(c.fonction || '')}</span><span>${h(c.email || '')}</span></span><span class="m2">${acces(c)}${connexion(c)}</span>
@@ -1596,7 +1679,7 @@
         <section class="section"><h2>Boîtes partagées</h2><p class="hint">Adresses de service qui reçoivent les demandes commerce (menu « Qui reçoit quoi »).
             Ceux qui lisent la boîte se connectent avec son adresse : le lien de connexion arrive dans la boîte. Une boîte ne voit que ses demandes.</p>
           <div class="panel dl eq"><div class="row head"><span>BOÎTE</span><span>ACTIVITÉ</span><span>E-MAIL</span><span></span><span>LUE PAR</span><span>ACCÈS</span><span>CONNEXION</span></div>
-          ${boites.map((c) => `<div class="row" data-c="${c.id}" role="link" tabindex="0"><span class="two"><b>${h(c.nom)}</b></span><span class="txt">${h(c.competences || '')}</span>
+          ${boites.map((c) => `<div class="row" data-c="${c.id}" role="link" tabindex="0"><span class="two"><b>${h(c.nom)}</b></span><span class="txt">${h(c.competences || '')}${c.marques ? `<span class="marques" style="display:flex;margin-top:3px">${marquesEquipe(c)}</span>` : ''}</span>
             <span class="txt">${h(c.email || '')}</span><span></span><span class="txt">${h(c.membres || '')}</span><span>${acces(c)}</span><span>${connexion(c)}</span>
             <span class="m1"><b>${h(c.nom)}</b><span>${h(c.email || '')}</span></span><span class="m2">${acces(c)}${connexion(c)}</span></div>`).join('')}</div></section>`;
       $('#ajout', main).onclick = () => fiche({actif: 1, role: 'membre', service: 'sav'});
@@ -1649,6 +1732,8 @@
         ligne('E-mail', `<input name="email" type="email" value="${h(c.email)}">`, 'Sert aussi d\'identifiant de connexion.'),
         ligne('Portable', `<input name="mobile" value="${h(c.mobile)}" placeholder="06 12 34 56 78">`, 'Reçoit le SMS des demandes SAV qui lui sont transmises. Jamais communiqué aux clients.'),
         ligne('Rôle dans l\'envoi des demandes', sel('role', ROLES_ROUTAGE, role), 'Détermine quelles demandes lui sont envoyées (menu « Qui reçoit quoi »).'),
+        ligne('Marques gérées', cases('marques', MARQUES_DISTRI(), c.marques),
+          'Les marques dont cette personne s\'occupe (aucune case : toutes ou sans objet). RSO ou CTA : seules les demandes de ces marques lui arrivent. Les autres : une information pour l\'équipe, qui n\'change pas l\'envoi des demandes.'),
         ligne('Départements couverts', `<input name="departements" value="${h(c.departements)}" placeholder="69, 01, 38">`, 'RSO ou CTA : les demandes de ces départements lui arrivent. Vendeur : il est proposé en tête quand on transfère la demande d\'un client de son secteur.'),
         ligne('Accès à la plateforme', sel('acces', [['', 'Aucun'], ...Object.entries(MA.acces)], c.acces || ''), 'Admin : tout, réglages compris. Service : les demandes de son service. Ses demandes seulement : celles envoyées à son adresse (boîtes partagées).'),
         ligne('Actif', sel('actif', [['1', 'Oui'], ['0', 'Non (absent, parti…)']], String(c.actif ?? 1))),
@@ -1684,6 +1769,7 @@
         const b = $('#drawerBody');
         const body = {};
         ['nom', 'fonction', 'service', 'email', 'mobile', 'role', 'departements', 'acces', 'actif', 'membres'].forEach((k) => { const i = $(`[name="${k}"]`, b); if (i) body[k] = i.value.trim(); });
+        body.marques = lu(b, 'marques');
         if (!body.nom) return toast('Le nom est requis', true);
         try {
           const x = c.id ? await patch('equipe/' + c.id, body) : await api('equipe', {method: 'POST', body});
@@ -1833,22 +1919,23 @@
   const routeSub = {v: 'sav'};
 
   async function repRoutageUI(root) {
-    const [c, g] = await Promise.all([api('rep/contacts'), api('rep/grilles'), chargerListes()]);
+    const [c, g, , eq] = await Promise.all([api('rep/contacts'), api('rep/grilles'), chargerListes(), api('equipe').catch(() => ({}))]);
     const contacts = c.rows, params = c.parametres || {}, grilles = g.grilles;
+    const respNom = (k) => (contacts.find((x) => Number(x.id) === Number((eq.responsables || {})[k])) || {}).nom || 'le responsable du service';
     const duRole = (...roles) => contacts.filter((x) => roles.includes(x.role));
     const recharger = () => repRoutageUI(root);
     const etapes = [['finance', '① Finance'], ['sav', '② SAV'], ['commerce', '③ Commerce'], ['verifier', '✓ Vérifier']];
 
     // Liste de personnes d'un rôle : le tableau n'affiche que les champs utiles à ce rôle.
     const personnes = (role, vide) => {
-      const liste = duRole(role), f = ROLES[role].champs;
+      const liste = duRole(role), f = [...new Set([...ROLES[role].champs, 'marques'])];
       return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Nom</th>${f.includes('email') ? '<th>Email</th>' : ''}${f.includes('mobile') ? '<th>Portable (SMS)</th>' : ''}
-        ${f.includes('departements') ? '<th>Départements</th>' : ''}${f.includes('marques') ? '<th>Marques</th>' : ''}${f.includes('membres') ? '<th>Lue par</th>' : ''}<th>Actif</th></tr></thead><tbody>
+        ${f.includes('departements') ? '<th>Départements</th>' : ''}${f.includes('marques') ? '<th>Marques gérées</th>' : ''}${f.includes('membres') ? '<th>Lue par</th>' : ''}<th>Actif</th></tr></thead><tbody>
         ${liste.length ? liste.map((x) => `<tr data-contact="${x.id}"><td><b>${h(x.nom)}</b>${x.competences && !f.includes('membres') ? `<br><span class="hint">${h(x.competences)}</span>` : ''}</td>
           ${f.includes('email') ? `<td>${x.email ? h(x.email) : pill('à compléter', 'warn')}</td>` : ''}
           ${f.includes('mobile') ? `<td>${x.mobile ? h(x.mobile) : '<span class="hint">—</span>'}</td>` : ''}
           ${f.includes('departements') ? `<td>${x.departements ? h(x.departements) : pill('à compléter', 'warn')}</td>` : ''}
-          ${f.includes('marques') ? `<td>${x.marques ? h(csvDe(x.marques).map((m) => nomDe(MARQUES_SAV, m)).join(', ')) : '<span class="hint">toutes</span>'}</td>` : ''}
+          ${f.includes('marques') ? `<td>${x.marques ? `<span class="marques">${marquesEquipe(x)}</span>` : `<span class="hint">${role === 'rso' ? 'toutes' : '—'}</span>`}</td>` : ''}
           ${f.includes('membres') ? `<td>${x.competences ? `<span class="hint">${h(x.competences)}</span><br>` : ''}${clip(x.membres, true)}</td>` : ''}
           <td>${Number(x.actif) ? pill('oui', 'ok') : pill('non', 'muted')}</td></tr>`).join('')
         : `<tr><td class="empty" colspan="7">${h(vide)}</td></tr>`}</tbody></table></div>
@@ -1856,7 +1943,10 @@
     };
     const bloc = (titre, sousTitre, corps) => `<div class="card" style="margin-bottom:12px"><h3>${h(titre)}</h3>${sousTitre ? `<p class="hint" style="margin-top:-4px">${sousTitre}</p>` : ''}${corps}</div>`;
     const boites = duRole('boite');
-    const choixBoite = (name, v) => sel(name, [['', 'Responsable commerce'], ...boites.map((b) => [String(b.id), b.nom])], v ? String(v) : '');
+    const choixBoite = (name, v) => sel(name, [['', 'Responsable commerce'], ...boites.map((b) => [String(b.id), b.nom])], v ? String(v) : '')
+      .replace('<select', v ? '<select' : '<select class="vide"');
+    const videsCom = () => NATURES_COM.reduce((n, [k]) => n + MARQUES_COM.filter(([m]) => !grilles.commerce[k]?.[m]).length, 0)
+      + ['acquisitions', 'schemas', 'reste'].filter((k) => !grilles[k]).length;
 
     const vues = {
       finance: () => bloc('Qui reçoit les demandes finance ?', 'Une seule étape : chaque demande finance part à <b>toutes</b> les personnes actives ci-dessous.',
@@ -1869,9 +1959,10 @@
           <h4 style="margin:16px 0 6px">CTA ABAC — agents externes</h4>${personnes('cta', 'Aucun CTA : les demandes « CTA du secteur » partiront au back-office.')}`)}
         ${bloc('Étape 2 — Qui rappelle le client ?', '« RSO / CTA du secteur » : celui qui couvre le département du site. Si personne ne le couvre, le back-office prend le relais.', `
           <div class="tbl-wrap"><table class="tbl" id="grilleSav"><thead><tr><th>Marque</th><th>Client direct</th><th>Distributeur</th></tr></thead><tbody>
-          ${MARQUES_SAV.map(([m, t]) => `<tr style="cursor:default"><td><b>${h(t)}</b></td>${['direct', 'distributeur'].map((cl) =>
-            `<td>${sel(`sav.${m}.${cl}`, CHOIX_SAV, grilles.sav[m]?.[cl] || 'repli')}</td>`).join('')}</tr>`).join('')}
+          ${MARQUES_SAV.map(([m, t]) => `<tr style="cursor:default"><td><b>${h(t)}</b>${m === 'autre' ? '<br><small class="hint">ou marque ni dite ni déduite</small>' : ''}</td>${['direct', 'distributeur'].map((cl) =>
+            `<td>${sel(`sav.${m}.${cl}`, CHOIX_SAV, grilles.sav[m]?.[cl] || 'repli').replace('<select', (grilles.sav[m]?.[cl] || 'repli') === 'repli' ? '<select class="vide"' : '<select')}</td>`).join('')}</tr>`).join('')}
           </tbody></table></div>
+          <p class="hint" style="margin:8px 0 0">« Responsable SAV » (en orange) = <b>${h(respNom('sav'))}</b>.</p>
           <div style="margin-top:10px"><button class="btn primary" id="saveSav">Enregistrer le tableau SAV</button></div>`)}
         ${bloc('Étape 3 — Urgences', 'Une urgence (production arrêtée) part aux mêmes personnes, avec « URGENT » dans l\'objet et le SMS, et allume le bandeau rouge du tableau de bord.', `
           <label class="hint" style="display:block">Mettre en plus en copie de chaque urgence (facultatif, séparer par ;)
@@ -1888,19 +1979,23 @@
             `<td>${choixBoite(`com.${n}.${m}`, grilles.commerce[n]?.[m])}</td>`).join('')}</tr>`).join('')}
           <tr style="cursor:default"><td><b>OVITY / FITEC (acquisitions)</b></td><td colspan="${MARQUES_COM.length}">${choixBoite('acquisitions', grilles.acquisitions)}</td></tr>
           <tr style="cursor:default"><td><b>Schéma électrique, notices</b><br><small class="hint">notice d'utilisation, notice de pièces — toutes marques, SAV compris (hors urgence)</small></td><td colspan="${MARQUES_COM.length}">${choixBoite('schemas', grilles.schemas)}</td></tr>
-          <tr style="cursor:default"><td><b>Toute autre demande commerciale</b></td><td colspan="${MARQUES_COM.length}">${choixBoite('reste', grilles.reste)}</td></tr>
+          <tr style="cursor:default"><td><b>Toute autre demande commerciale</b><br><small class="hint">documentation, vue éclatée, reliquat, partenariat… : ce qui n'entre dans aucune ligne</small></td><td colspan="${MARQUES_COM.length}">${choixBoite('reste', grilles.reste)}</td></tr>
           </tbody></table></div>
+          <p class="hint" style="margin:8px 0 0">La colonne « Marque non précisée » ne sert que si la marque n'a pu être ni dite ni déduite.
+            ${videsCom() ? `<b style="color:var(--warn)">${videsCom()} case${videsCom() > 1 ? 's' : ''} en orange : ces demandes partent à ${h(respNom('commercial'))} (responsable commerce), faute de boîte choisie.</b>` : 'Toutes les cases ont une boîte.'}</p>
           <div style="margin-top:10px"><button class="btn primary" id="saveCom">Enregistrer le tableau Commerce</button></div>`)}`,
 
       verifier: () => `
         ${bloc('Tester : qui recevrait cet appel ?', 'Rien n\'est envoyé.', `
           <div class="route-grid" id="simForm">
             <label>Service ${sel('service', [['sav', 'SAV'], ['commercial', 'Commerce'], ['finance', 'Finance']], 'sav')}</label>
-            <label data-pour="sav commercial">Marque ${sel('marque', MARQUES_SAV, 'worthington')}</label>
+            <label data-pour="sav commercial">Marque ${sel('marque', [['', 'Non précisée (à déduire)'], ...MARQUES_SAV], 'worthington')}</label>
+            <label data-pour="sav commercial">Téléphone ou e-mail du client <input name="client_id_sim" placeholder="facultatif : pour la marque déduite"></label>
+            <label data-pour="sav commercial">Société <input name="societe" placeholder="facultatif"></label>
             <label data-pour="sav">Client ${sel('type_client', [['direct', 'Client direct'], ['distributeur', 'Distributeur']], 'direct')}</label>
             <label data-pour="sav">Urgence ${sel('urgence', [['false', 'Non urgent'], ['true', 'URGENT — production arrêtée']], 'false')}</label>
             <label data-pour="sav">Code postal du site <input name="code_postal" placeholder="ex. 69003" inputmode="numeric"></label>
-            <label data-pour="commercial">Demande ${sel('nature', [...NATURES_COM, ['schema_electrique', 'Schéma électrique, notices']], 'commande_pieces')}</label>
+            <label data-pour="commercial">Demande ${sel('nature', [...NATURES_COM, ['schema_electrique', 'Schéma électrique, notices'], ['autre', 'Autre demande commerciale']], 'commande_pieces')}</label>
           </div>
           <div style="margin-top:10px"><button class="btn primary" id="simGo">Qui reçoit ?</button></div>
           <div class="route-res" id="simRes"></div>`)}
@@ -1910,7 +2005,16 @@
         <details><summary class="hint" style="cursor:pointer">WhatsApp non identifiés (aiguilleur)</summary><div id="oldRoutage" style="margin-top:10px"></div></details>`,
     };
 
-    root.innerHTML = `<div class="subtabs" id="routeSteps">${etapes.map(([k, t]) => `<button data-step="${k}" class="${k === routeSub.v ? 'active' : ''}">${h(t)}</button>`).join('')}</div>
+    const regle = `<div class="card route-regle"><h3>Comment une demande trouve son destinataire</h3><ol>
+      <li><b>Le service</b> : SAV, Commerce, Finance ou RH, selon ce que dit le client.</li>
+      <li><b>La marque</b> : celle que dit le client (ou son modèle : ROLLAIR, Genesis…). Sinon la plateforme la <b>déduit</b> : la machine connue du client,
+        la marque prioritaire du distributeur (sa fiche client ou le fichier des distributeurs), le nom de la société. La raison est notée dans l'historique de la demande.</li>
+      <li><b>Le type</b> : client direct ou distributeur (SAV), commande ou devis, pièces ou équipement (Commerce).</li>
+      <li><b>Les tableaux</b> ci-dessous donnent la personne ou la boîte. Les marques gérées par chacun (Équipe et accès) aident à transférer, sans changer cet envoi.</li>
+      <li><b>Rien ne correspond</b> (marque introuvable, demande hors tableau, case en orange) : le responsable du service —
+        Commerce : <b>${h(respNom('commercial'))}</b>, SAV : <b>${h(respNom('sav'))}</b>, Finance : <b>${h(respNom('finance'))}</b>. L'historique indique alors « Aucune règle (repli) ».</li>
+      </ol></div>`;
+    root.innerHTML = regle + `<div class="subtabs" id="routeSteps">${etapes.map(([k, t]) => `<button data-step="${k}" class="${k === routeSub.v ? 'active' : ''}">${h(t)}</button>`).join('')}</div>
       <div id="routeVue">${vues[routeSub.v]()}</div>`;
     $$('[data-step]', root).forEach((b) => b.addEventListener('click', () => { routeSub.v = b.dataset.step; recharger(); }));
     const vue = $('#routeVue', root);
@@ -1919,13 +2023,14 @@
     $$('[data-ajout]', vue).forEach((b) => b.addEventListener('click', () => fiche({role: b.dataset.ajout, actif: 1})));
 
     function fiche(x) {
-      const f = ROLES[x.role]?.champs || ['email', 'mobile'];
+      const f = [...new Set([...(ROLES[x.role]?.champs || ['email', 'mobile']), 'marques'])];
       const champs = [
         ligne('Nom', `<input name="nom" value="${h(x.nom)}">`),
         f.includes('email') ? ligne(x.role === 'boite' ? 'Adresse de la boîte' : 'Email', `<input name="email" value="${h(x.email)}">`) : '',
         f.includes('mobile') ? ligne('Portable', `<input name="mobile" value="${h(x.mobile)}" placeholder="06 12 34 56 78">`, 'Reçoit un SMS à chaque demande.') : '',
         f.includes('departements') ? ligne('Départements couverts', `<input name="departements" value="${h(x.departements)}" placeholder="69, 01, 38, 42">`, 'Numéros séparés par des virgules.') : '',
-        f.includes('marques') ? ligne('Marques', cases('marques', MARQUES_SAV.slice(0, 3), x.marques), 'Aucune case = toutes.') : '',
+        f.includes('marques') ? ligne('Marques gérées', cases('marques', x.role === 'rso' ? MARQUES_SAV.slice(0, 3) : MARQUES_DISTRI(), x.marques),
+          x.role === 'rso' ? 'Aucune case = toutes. Seules les demandes de ces marques lui arrivent.' : 'Pour information (qui fait quoi) : ne change pas l\'envoi des demandes.') : '',
         f.includes('competences') ? ligne('Activité', `<input name="competences" value="${h(x.competences)}">`) : '',
         f.includes('membres') ? ligne('Lue par', `<textarea name="membres">${h(x.membres)}</textarea>`) : '',
         ligne('Actif', sel('actif', [['1', 'Oui'], ['0', 'Non (absent, parti…)']], String(x.actif ?? 1))),
@@ -1965,6 +2070,9 @@
       on('#simGo', async () => {
         const body = {};
         $$('select, input', form).forEach((i) => { if (!i.closest('[hidden]')) body[i.name] = i.value; });
+        const cli = String(body.client_id_sim || '').trim();
+        delete body.client_id_sim;
+        if (cli) body[cli.includes('@') ? 'email' : 'tel'] = cli;
         const x = await api('rep/simuler', {method: 'POST', body});
         const liste = (s) => (s || '').split(';').filter(Boolean).map((e) => h(e)).join(', ') || '<span class="hint">—</span>';
         $('#simRes', vue).innerHTML = `
